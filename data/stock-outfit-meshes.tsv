@@ -1,0 +1,63 @@
+PC0000	/Game/Character/Player/PC0000_00_Cloud_Standard/Model/PC0000_00.PC0000_00	$costume_change_0000_00
+PC0000	/Game/Character/Player/PC0000_04_Cloud_ZackCostume/Model/PC0000_04.PC0000_04	Zack Costume
+PC0000	/Game/Character/Player/PC0000_06_Cloud_Soldier/Model/PC0000_06.PC0000_06	Soldier
+PC0000	/Game/Character/Player/PC0000_07_Cloud_SoldierSenior/Model/PC0000_07.PC0000_07	Soldier Senior
+PC0000	/Game/Character/Player/PC0000_08_Cloud_SoldierNoHelmet/Model/PC0000_08.PC0000_08	$costume_change_0000_08
+PC0000	/Game/Character/Player/PC0000_09_Cloud_CostaClothing/Model/PC0000_09.PC0000_09	Ocean Chocobo
+PC0000	/Game/Character/Player/PC0000_10_Cloud_CostaClothing2/Model/PC0000_10.PC0000_10	Wild Surf
+PC0000	/Game/Character/Player/PC0000_11_Cloud_Loveless/Model/PC0000_11.PC0000_11	Alphreid
+PC0000	/Game/Character/Player/PC0000_12_Cloud_ZackCostumeDirty/Model/PC0000_12.PC0000_12	Zack Costume Dirty
+PC0000	/Game/Character/Player/PC0000_13_Cloud_CutBroodCheek/Model/PC0000_13.PC0000_13	Cut Brood Cheek
+PC0000	/Game/Character/Player/PC0000_14_Cloud_CutBroodPalm/Model/PC0000_14.PC0000_14	Cut Brood Palm
+PC0000	/Game/Character/Player/PC0000_15_Cloud_CutBroodBackOfHand/Model/PC0000_15.PC0000_15	Cut Brood Back Of Hand
+PC0000	/Game/Character/Player/PC0000_17_Cloud_LovelessNoMask/Model/PC0000_17.PC0000_17	Loveless No Mask
+PC0000	/Game/Character/Player/PC0000_18_Cloud_ZackCostumeAge21/Model/PC0000_18.PC0000_18	Zack Costume Age21
+PC0000	/Game/Character/Player/PC0000_19_Cloud_ZackCostumeDirtyAge21/Model/PC0000_19.PC0000_19	Zack Costume Dirty Age21
+PC0000	/Game/Character/Player/PC0000_25_Cloud_CutBroodCheek2/Model/PC0000_25.PC0000_25	Cut Brood Cheek2
+PC0001	/Game/Character/Player/PC0001_00_Barret_Standard/Model/PC0001_00.PC0001_00	$costume_change_0001_00
+PC0001	/Game/Character/Player/PC0001_02_Barret_Corel/Model/PC0001_02.PC0001_02	Corel
+PC0001	/Game/Character/Player/PC0001_03_Barret_Sailor/Model/PC0001_03.PC0001_03	$costume_change_0001_03
+PC0001	/Game/Character/Player/PC0001_04_Barret_Loveless/Model/PC0001_04.PC0001_04	Dragon King Varvados
+PC0001	/Game/Character/Player/PC0001_05_Barret_Bandage/Model/PC0001_05.PC0001_05	Bandage
+PC0002	/Game/Character/Player/PC0002_00_Tifa_Standard/Model/PC0002_00.PC0002_00	$costume_change_0002_00
+PC0002	/Game/Character/Player/PC0002_04_Tifa_NoGlove/Model/PC0002_04.PC0002_04	No Glove
+PC0002	/Game/Character/Player/PC0002_05_Tifa_Soldier/Model/PC0002_05.PC0002_05	$costume_change_0002_06
+PC0002	/Game/Character/Player/PC0002_06_Tifa_SoldierNoHelmet/Model/PC0002_06.PC0002_06	$costume_change_0002_06
+PC0002	/Game/Character/Player/PC0002_08_Tifa_CostaClothing/Model/PC0002_08.PC0002_08	Majestic Glamour
+PC0002	/Game/Character/Player/PC0002_09_Tifa_CostaClothing2/Model/PC0002_09.PC0002_09	Shining Spirit
+PC0002	/Game/Character/Player/PC0002_10_Tifa_Loveless/Model/PC0002_10.PC0002_10	Loveless Songstress
+PC0002	/Game/Character/Player/PC0002_11_Tifa_ChangingClothes/Model/PC0002_11.PC0002_11	Changing Clothes
+PC0003	/Game/Character/Player/PC0003_00_Aerith_Standard/Model/PC0003_00.PC0003_00	$costume_change_0003_00
+PC0003	/Game/Character/Player/PC0003_04_Aerith_Dirty/Model/PC0003_04.PC0003_04	Dirty
+PC0003	/Game/Character/Player/PC0003_05_Aerith_Soldier/Model/PC0003_05.PC0003_05	$costume_change_0003_06
+PC0003	/Game/Character/Player/PC0003_06_Aerith_SoldierNoHelmet/Model/PC0003_06.PC0003_06	$costume_change_0003_06
+PC0003	/Game/Character/Player/PC0003_07_Aerith_CostaClothing/Model/PC0003_07.PC0003_07	Floral Delight
+PC0003	/Game/Character/Player/PC0003_08_Aerith_CostaClothing2/Model/PC0003_08.PC0003_08	Pink Mermaid
+PC0003	/Game/Character/Player/PC0003_09_Aerith_Loveless/Model/PC0003_09.PC0003_09	Loveless Songstress
+PC0003	/Game/Character/Player/PC0003_10_Aerith_NoRibbon/Model/PC0003_10.PC0003_10	No Ribbon
+PC0003	/Game/Character/Player/PC0003_11_Aerith_CutNoJacket/Model/PC0003_11.PC0003_11	Cut No Jacket
+PC0003	/Game/Character/Player/PC0003_12_Aerith_ChangingClothes/Model/PC0003_12.PC0003_12	Changing Clothes
+PC0003	/Game/Character/Player/PC0003_14_Aerith_NoJacketNoRibbon/Model/PC0003_14.PC0003_14	No Jacket No Ribbon
+PC0003	/Game/Character/Player/PC0003_18_Aerith_NoRibbonBlood/Model/PC0003_18.PC0003_18	No Ribbon Blood
+PC0003	/Game/Character/Player/PC0003_19_Aerith_LovelessSing/Model/PC0003_19.PC0003_19	Loveless Sing
+PC0004	/Game/Character/Player/PC0004_00_RedXIII_Standard/Model/PC0004_00.PC0004_00	$costume_change_0004_00
+PC0004	/Game/Character/Player/PC0004_04_RedXIII_Once2/Model/PC0004_04.PC0004_04	Once2
+PC0004	/Game/Character/Player/PC0004_05_RedXIII_Soldier/Model/PC0004_05.PC0004_05	Soldier
+PC0004	/Game/Character/Player/PC0004_06_RedXIII_OnceHologram/Model/PC0004_06.PC0004_06	Once Hologram
+PC0004	/Game/Character/Player/PC0004_08_RedXIII_Dirty/Model/PC0004_08.PC0004_08	Dirty
+PC0005	/Game/Character/Player/PC0005_00_Yuffie_Standard/Model/PC0005_00.PC0005_00	$costume_change_0005_00
+PC0005	/Game/Character/Player/PC0005_01_Yuffie_Moogle/Model/PC0005_01.PC0005_01	$costume_change_0005_01
+PC0005	/Game/Character/Player/PC0005_03_Yuffie_CostaClothing/Model/PC0005_03.PC0005_03	Summer Orange
+PC0005	/Game/Character/Player/PC0005_04_Yuffie_WelcomeDance/Model/PC0005_04.PC0005_04	$keyitem_WelcomeDance_Yuffie
+PC0005	/Game/Character/Player/PC0005_05_Yuffie_BlackMantle/Model/PC0005_05.PC0005_05	Black Mantle
+PC0005	/Game/Character/Player/PC0005_06_Yuffie_StandardAvatar/Model/PC0005_06.PC0005_06	Standard Avatar
+PC0005	/Game/Character/Player/PC0005_08_Yuffie_Loveless/Model/PC0005_08.PC0005_08	Loveless Songstress
+PC0007	/Game/Character/Player/PC0007_00_CaitSith_Standard/Model/PC0007_00.PC0007_00	$costume_change_0006_00
+PC0007	/Game/Character/Player/PC0007_01_CaitSith_Loveless/Model/PC0007_01.PC0007_01	$keyitem_LovelessClothes_CaitSith
+PC0009	/Game/Character/Player/PC0009_00_Zack_Standard/Model/PC0009_00.PC0009_00	Standard
+PC0009	/Game/Character/Player/PC0009_01_Zack_AerithRibbon/Model/PC0009_01.PC0009_01	Aerith Ribbon
+PC0009	/Game/Character/Player/PC0009_02_Zack_Dirty/Model/PC0009_02.PC0009_02	Dirty
+PC0010	/Game/Character/Player/PC0010_00_Sephiroth_Standard/Model/PC0010_00.PC0010_00	Standard
+PC0010	/Game/Character/Player/PC0010_10_Sephiroth_Transform/Model/PC0010_10.PC0010_10	Transform
+PC0011	/Game/Character/Player/PC0011_00_Vincent_Standard/Model/PC0011_00.PC0011_00	Standard
+PC0012	/Game/Character/Player/PC0012_00_Cid_Standard/Model/PC0012_00.PC0012_00	Standard

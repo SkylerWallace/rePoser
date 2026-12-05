@@ -1,0 +1,43 @@
+[package]
+name = "reposer"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[[bin]]
+name = "rePoser"
+path = "src/main.rs"
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+image = { version = "=0.25.6", default-features = false, features = ["png"] }
+rfd = { version = "0.15", default-features = false }
+serde_json = "1"
+tempfile = "3"
+walkdir = "2"
+winreg = "0.55"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }
+glam = "=0.25.0"
+retoc = { git = "https://github.com/trumank/retoc" }
+iced = { version = "=0.14.0", default-features = false, features = ["tiny-skia", "tokio", "fira-sans", "svg"] }
+sk-iced = { path = "../sk-iced", features = ["components", "svg"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_XboxController", "Win32_UI_Shell", "Win32_UI_HiDpi", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Com"] }
+
+[build-dependencies]
+find-msvc-tools = "0.1"
+
+[patch.crates-io]
+iced_tiny_skia = { path = "../sk-iced/renderer/iced_tiny_skia" }
+
+# Optimize scrolling and redraws in the everyday debug build.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package.iced_tiny_skia]
+opt-level = 3
+
+[profile.dev.package.tiny-skia]
+opt-level = 3
+
+[profile.dev.package.tiny-skia-path]
+opt-level = 3

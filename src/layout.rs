@@ -1,0 +1,1535 @@
+use super::{
+    Message, Studio,
+    workflow::{Action, CHARACTERS, DEFAULT_TRACKING, FOV_RANGE, Folder, LIGHTING, TRACKING_MODES},
+};
+use iced::{
+    Element, Fill, Length,
+    widget::{Row, button, column, container, row, svg, text},
+};
+use sk_iced::{
+    components::{
+        Appearance, Button, ButtonTone, ColumnResize, DataTable, Dropdown, ExpandableCard,
+        FormField, HeaderResize, Panel, ScrollArea, Scrollbar, Slider, Tab, TableHeader,
+        ToggleSwitch, Tooltip, UiContext, VirtualList,
+    },
+    motion::Policy,
+    palette,
+    theme::{blend, color},
+};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::PathBuf,
+    sync::OnceLock,
+};
+
+const PAGE_GUTTER: u16 = 16;
+const ROW_HEIGHT: f32 = 22.;
+const LIST_HEIGHT: f32 = ROW_HEIGHT * 10.;
+// Leave room for the Animations search, table header, timeline, jump markers and playback options.
+const BROWSER_HEIGHT: f32 = LIST_HEIGHT + 158.;
+const FAVORITE_WIDTH: f32 = 76.;
+const FAVORITE_MINIMUM: f32 = 68.;
+const COLUMN_MINIMUMS: [f32; 4] = [108., 82., 60., FAVORITE_MINIMUM];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page {
+    Animations,
+    SavedPoses,
+    PoseEditor,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum LayoutMessage {
+    Resize(f32),
+    ToggleSettings(SettingsSection),
+    ResizeColumn(usize, f32),
+    ResizePoseFavorites(f32),
+    Page(Page),
+    Search(String),
+    Sort(SceneColumn),
+    SortPoseFavorites,
+    ToggleFavorite(Favorite),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SceneColumn {
+    Name,
+    Region,
+    Chapter,
+    Description,
+    Favorite,
+}
+
+impl SceneColumn {
+    const TEXT: [Self; 4] = [Self::Name, Self::Region, Self::Chapter, Self::Description];
+    const ALL: [Self; 5] = [
+        Self::Name,
+        Self::Region,
+        Self::Chapter,
+        Self::Description,
+        Self::Favorite,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Region => "Region",
+            Self::Chapter => "Chapter",
+            Self::Description => "Description",
+            Self::Favorite => "Favorite",
+        }
+    }
+
+    fn compare(self, left: &Scene, right: &Scene) -> Ordering {
+        match self {
+            Self::Name => left.name.cmp(right.name),
+            Self::Region => left.region.cmp(right.region),
+            Self::Chapter => left.chapter.cmp(&right.chapter),
+            Self::Description => left.description.cmp(right.description),
+            Self::Favorite => unreachable!(),
+        }
+    }
+}
+
+struct Scene {
+    name: &'static str,
+    region: &'static str,
+    chapter: u32,
+    chapter_text: &'static str,
+    description: &'static str,
+}
+
+impl Scene {
+    fn cell(&self, column: SceneColumn) -> &'static str {
+        match column {
+            SceneColumn::Name => self.name,
+            SceneColumn::Region => self.region,
+            SceneColumn::Chapter => self.chapter_text,
+            SceneColumn::Description => self.description,
+            SceneColumn::Favorite => unreachable!(),
+        }
+    }
+}
+
+fn character_scenes(character: &str) -> Vec<Scene> {
+    let packs: BTreeSet<_> = include_str!("../data/scene-packs.tsv")
+        .lines()
+        .filter_map(|row| row.split_once('\t').map(|(name, _)| name))
+        .collect();
+    let details: BTreeMap<_, _> = include_str!("../data/scene-details.tsv")
+        .lines()
+        .skip(1)
+        .filter_map(|row| {
+            let mut cells = row.split('\t');
+            Some((cells.next()?, (cells.next()?, cells.next()?)))
+        })
+        .collect();
+    let pattern = format!("_{character}_");
+    let scenes: BTreeSet<_> = include_str!("../data/character-clips.txt")
+        .lines()
+        .filter(|path| path.contains(&pattern) && path.contains("/Motion/"))
+        .filter_map(|path| {
+            path.split_once("/EV_")?
+                .1
+                .split_once('/')
+                .map(|(suffix, _)| suffix)
+        })
+        .collect();
+    scenes
+        .into_iter()
+        .filter_map(|suffix| {
+            // Catalog entries include the EV_ prefix; retain the static key from the pack index.
+            let name = *packs.get(format!("EV_{suffix}").as_str())?;
+            let (chapter_text, description) = details.get(name).copied().unwrap_or_default();
+            let region = match suffix.split_once('_')?.0 {
+                "COMON" => "Shared",
+                "MIDGR" => "Midgar",
+                "GRASE" => "Grasslands",
+                "JUNOE" => "Junon",
+                "CORLE" => "Costa del Sol / Corel",
+                "GOLDE" => "Gold Saucer",
+                "GONGE" => "Gongaga",
+                "COSME" => "Cosmo Canyon",
+                "NIBLE" => "Nibel",
+                code => code,
+            };
+            Some(Scene {
+                name,
+                region,
+                chapter_text,
+                description,
+                chapter: chapter_text.parse().unwrap_or(u32::MAX),
+            })
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum Favorite {
+    Animation(&'static str),
+    Pose(PathBuf),
+}
+
+impl Favorite {
+    fn key(&self) -> (&'static str, std::borrow::Cow<'_, str>) {
+        match self {
+            Self::Animation(name) => ("animations", (*name).into()),
+            Self::Pose(path) => ("saved_poses", path.to_string_lossy()),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Favorites(BTreeMap<String, BTreeSet<String>>);
+
+impl Favorites {
+    fn path() -> io::Result<PathBuf> {
+        Ok(super::setup::app_data_dir()?.join("favorites.json"))
+    }
+
+    fn read(path: &std::path::Path) -> io::Result<Self> {
+        match fs::read(path) {
+            Ok(bytes) => Ok(Self(serde_json::from_slice(&bytes)?)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn contains(&self, group: &str, key: &str) -> bool {
+        self.0
+            .get(group)
+            .is_some_and(|entries| entries.contains(key))
+    }
+
+    fn toggle(&mut self, path: &std::path::Path, favorite: &Favorite) -> io::Result<()> {
+        let mut updated = Self::read(path)?;
+        let (group, key) = favorite.key();
+        let entries = updated.0.entry(group.into()).or_default();
+        if !entries.remove(key.as_ref()) {
+            entries.insert(key.into_owned());
+        }
+        let directory = path.parent().expect("favorites file has an app directory");
+        fs::create_dir_all(directory)?;
+        let mut file = tempfile::NamedTempFile::new_in(directory)?;
+        serde_json::to_writer_pretty(file.as_file_mut(), &updated.0)?;
+        file.persist(path)?;
+        *self = updated;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum SettingsSection {
+    View,
+    Pose,
+    Screenshot,
+}
+
+pub(super) struct Layout {
+    settings_open: [bool; 3],
+    page: Page,
+    width: f32,
+    search: String,
+    selected: &'static str,
+    sort: SceneColumn,
+    descending: bool,
+    pose_favorites_first: Option<bool>,
+    favorites: Favorites,
+    scenes: Vec<Scene>,
+    visible: Vec<usize>,
+    list_revision: u64,
+    column_widths: [f32; 4],
+    pose_favorite_width: f32,
+}
+
+impl Layout {
+    pub(super) fn new() -> Self {
+        let mut layout = Self {
+            page: Page::Animations,
+            width: super::STUDIO_WIDTH,
+            settings_open: [true; 3],
+            search: String::new(),
+            selected: "",
+            sort: SceneColumn::Chapter,
+            descending: false,
+            pose_favorites_first: None,
+            favorites: Favorites::path()
+                .and_then(|path| Favorites::read(&path))
+                .unwrap_or_default(),
+            scenes: character_scenes("PC0002"),
+            visible: Vec::new(),
+            list_revision: 0,
+            column_widths: [132., 140., 76., FAVORITE_WIDTH],
+            pose_favorite_width: FAVORITE_WIDTH,
+        };
+        layout.refresh();
+        layout
+    }
+
+    pub(super) fn set_character(&mut self, id: &str) {
+        self.scenes = character_scenes(id);
+        self.refresh();
+        self.selected = "";
+    }
+
+    pub(super) fn select_scene(&mut self, scene: &'static str) {
+        self.selected = scene;
+    }
+
+    fn refresh(&mut self) {
+        let words: Vec<_> = self
+            .search
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect();
+        self.visible = self
+            .scenes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, scene)| {
+                words
+                    .iter()
+                    .all(|word| {
+                        SceneColumn::TEXT
+                            .iter()
+                            .any(|&column| scene.cell(column).to_lowercase().contains(word))
+                    })
+                    .then_some(index)
+            })
+            .collect();
+        self.visible.sort_by(|&a, &b| {
+            let (left, right) = (&self.scenes[a], &self.scenes[b]);
+            let order = if self.sort == SceneColumn::Favorite {
+                self.favorites
+                    .contains("animations", left.name)
+                    .cmp(&self.favorites.contains("animations", right.name))
+            } else {
+                self.sort.compare(left, right)
+            };
+            let order = if self.descending {
+                order.reverse()
+            } else {
+                order
+            };
+            order.then_with(|| left.name.cmp(right.name))
+        });
+        self.list_revision += 1;
+    }
+
+    pub(super) fn update(&mut self, message: LayoutMessage) -> io::Result<()> {
+        match message {
+            LayoutMessage::Resize(width) => self.width = width,
+            LayoutMessage::ToggleSettings(section) => {
+                let open = &mut self.settings_open[section as usize];
+                *open = !*open;
+            }
+            LayoutMessage::ResizeColumn(index, width) => {
+                self.column_widths = fitted_columns(self.column_widths, self.width);
+                self.column_widths[index] = width;
+            }
+            LayoutMessage::ResizePoseFavorites(width) => self.pose_favorite_width = width,
+            LayoutMessage::Page(page) => self.page = page,
+            LayoutMessage::Search(value) => {
+                self.search = value;
+                self.refresh();
+            }
+            LayoutMessage::Sort(column) => {
+                self.descending = if self.sort == column {
+                    !self.descending
+                } else {
+                    column == SceneColumn::Favorite
+                };
+                self.sort = column;
+                self.refresh();
+            }
+            LayoutMessage::SortPoseFavorites => {
+                self.pose_favorites_first = Some(!self.pose_favorites_first.unwrap_or(false));
+            }
+            LayoutMessage::ToggleFavorite(favorite) => {
+                self.favorites.toggle(&Favorites::path()?, &favorite)?;
+                if self.sort == SceneColumn::Favorite {
+                    self.refresh();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn view<'a>(&'a self, studio: &'a Studio) -> Element<'a, Message> {
+        static TOKENS: OnceLock<sk_iced::theme::Tokens> = OnceLock::new();
+        let tokens = *TOKENS.get_or_init(|| palette::from_theme(&super::STUDIO_THEME));
+        let appearance = Appearance::fixed(iced::Font::DEFAULT, tokens);
+        let policy = Policy::detect();
+        let ui = UiContext::new(appearance, policy);
+        let busy = studio.busy();
+        let outfit = ui
+            .text_input("Unreal object path", &studio.mesh)
+            .enabled(!busy)
+            .on_input(Message::Mesh)
+            .on_submit(Message::Action(Action::ApplyMesh))
+            .build();
+        let selected = studio
+            .outfits
+            .iter()
+            .find(|outfit| outfit.path == studio.mesh)
+            .cloned();
+        let model = Dropdown::new(ui.appearance, studio.outfits.clone(), selected, |value| {
+            Message::Action(Action::Outfit(value))
+        })
+        .placeholder("Choose outfit")
+        .width(Fill)
+        .enabled(!busy)
+        .build();
+        let identity = column![
+            row![
+                column![
+                    text("Character"),
+                    choice(
+                        ui,
+                        &CHARACTERS,
+                        CHARACTERS[studio.character],
+                        !busy,
+                        |value| {
+                            Action::Character(
+                                CHARACTERS
+                                    .iter()
+                                    .position(|item| *item == value)
+                                    .unwrap_or(2),
+                            )
+                        }
+                    )
+                ]
+                .spacing(4)
+                .width(140),
+                column![text("Character model"), model]
+                    .spacing(4)
+                    .width(Fill),
+                action_button(ui, "Refresh Models", Action::Discover, !busy),
+            ]
+            .align_y(iced::Alignment::End)
+            .spacing(10),
+            outfit,
+        ]
+        .spacing(6);
+
+        let tabs = Row::with_children(
+            [
+                (Page::Animations, "Animations"),
+                (Page::SavedPoses, "Saved Poses"),
+                (Page::PoseEditor, "Pose Editor"),
+            ]
+            .map(|(page, label)| {
+                material_tab(
+                    ui,
+                    Message::Layout(LayoutMessage::Page(page)),
+                    label,
+                    self.page == page,
+                )
+            }),
+        )
+        .spacing(6);
+
+        let browser = match self.page {
+            Page::Animations => self.animations(ui, studio),
+            Page::SavedPoses => saved_poses(ui, studio, self),
+            Page::PoseEditor => container(text("WIP")).center(Fill).into(),
+        };
+        let browser = container(browser).width(Fill).height(BROWSER_HEIGHT);
+        let view = self.settings_card(ui, SettingsSection::View, move || view_panel(ui, studio));
+        let pose = self.settings_card(ui, SettingsSection::Pose, move || pose_panel(ui, studio));
+        let screenshot = self.settings_card(ui, SettingsSection::Screenshot, move || {
+            screenshot_panel(ui, studio)
+        });
+        let controls: Element<'_, _> = if self.width >= 1050. {
+            row![view, pose, screenshot].spacing(12).into()
+        } else {
+            column![view, pose, screenshot].spacing(12).into()
+        };
+        let body = column![
+            panel(ui, identity),
+            panel(ui, column![tabs, browser].spacing(12)),
+            controls,
+        ]
+        .spacing(12)
+        .padding(PAGE_GUTTER);
+        column![
+            ScrollArea::new(ui.appearance, body)
+                .height(Fill)
+                .width(Fill)
+                .vertical(Scrollbar::embedded().spacing(0))
+                .build(),
+            studio.keyboard_camera.then(|| camera_controls_banner(ui)),
+            activity_footer(ui, studio),
+        ]
+        .height(Fill)
+        .into()
+    }
+
+    fn settings_card<'a>(
+        &self,
+        ui: UiContext,
+        section: SettingsSection,
+        body: impl Fn() -> Element<'a, Message> + 'a,
+    ) -> Element<'a, Message> {
+        let open = self.settings_open[section as usize];
+        let label = match section {
+            SettingsSection::View => "View",
+            SettingsSection::Pose => "Pose",
+            SettingsSection::Screenshot => "Screenshot",
+        };
+        let header = ui
+            .button(label)
+            .content(row![
+                text(label).width(Fill),
+                text(if open { "▾" } else { "▸" })
+            ])
+            .width(Fill)
+            .style(move |theme, status| {
+                let tokens = ui.appearance.tokens(theme);
+                button::Style {
+                    background: match status {
+                        button::Status::Hovered | button::Status::Pressed => {
+                            Some(blend(tokens.surface, tokens.text, tokens.opacity_hover).into())
+                        }
+                        _ => None,
+                    },
+                    text_color: color(tokens.text),
+                    ..Default::default()
+                }
+            })
+            .feedback(false)
+            .on_press(Message::Layout(LayoutMessage::ToggleSettings(section)))
+            .build();
+        ExpandableCard::new(ui.appearance, ui.motion, header)
+            .expanded(open)
+            .animated(false)
+            .body(move || container(body()).padding([6, 10]).width(Fill).into())
+            .build()
+    }
+
+    fn animations<'a>(&'a self, ui: UiContext, studio: &'a Studio) -> Element<'a, Message> {
+        let search = ui
+            .text_input("Search cutscenes", &self.search)
+            .on_input(|value| Message::Layout(LayoutMessage::Search(value)))
+            .build();
+        // Reserve room for the rightmost text column, table padding, and the list rail.
+        let widths = fitted_columns(self.column_widths, self.width);
+        let width_index = |index| match SceneColumn::ALL[index] {
+            SceneColumn::Description => None,
+            SceneColumn::Favorite => Some(3),
+            _ => Some(index),
+        };
+        let width =
+            move |index| width_index(index).map_or(Fill, |slot| Length::Fixed(widths[slot]));
+        let header = Row::with_children(SceneColumn::ALL.into_iter().enumerate().map(
+            |(index, column)| {
+                let indicator = if column == self.sort {
+                    if self.descending { " ▾" } else { " ▴" }
+                } else {
+                    ""
+                };
+                let label = container(list_text(format!("{}{indicator}", column.label())))
+                    .width(Fill)
+                    .padding([2, 4])
+                    .clip(true);
+                if let Some(slot) = width_index(index) {
+                    let others = widths.iter().sum::<f32>() - widths[slot];
+                    let maximum = (self.width - 224. - others).max(COLUMN_MINIMUMS[slot]);
+                    let leading = column == SceneColumn::Favorite;
+                    let divider = ColumnResize::new(ui.appearance, widths[slot])
+                        .leading(leading)
+                        .limits(COLUMN_MINIMUMS[slot], maximum)
+                        .on_resize(move |value| {
+                            Message::Layout(LayoutMessage::ResizeColumn(slot, value))
+                        })
+                        .build();
+                    let cells = if leading {
+                        row![divider, label]
+                    } else {
+                        row![label, divider]
+                    };
+                    cells
+                        .width(width(index))
+                        .align_y(iced::Alignment::Center)
+                        .into()
+                } else {
+                    label.into()
+                }
+            },
+        ))
+        .width(Fill)
+        .height(26)
+        .align_y(iced::Alignment::Center)
+        .spacing(4)
+        .padding(iced::Padding {
+            left: 6.,
+            right: 22.,
+            ..Default::default()
+        });
+
+        // FileBeholder uses the same header wrapper to separate resize hits from sort clicks.
+        let header = TableHeader::new(ui.appearance, header)
+            .columns([
+                HeaderResize::Trailing(6.),
+                HeaderResize::Trailing(6.),
+                HeaderResize::Trailing(6.),
+                HeaderResize::None,
+                HeaderResize::Leading(6.),
+            ])
+            .on_sort(|index| Message::Layout(LayoutMessage::Sort(SceneColumn::ALL[index])))
+            .build();
+        let items = VirtualList::new(
+            ui.appearance,
+            self.visible.len(),
+            self.list_revision,
+            move |index| {
+                let scene = &self.scenes[self.visible[index]];
+                let cells = Row::with_children(SceneColumn::TEXT.into_iter().enumerate().map(
+                    |(index, column)| {
+                        container(list_text(scene.cell(column)))
+                            .width(width(index))
+                            .padding([0, 4])
+                            .clip(true)
+                            .into()
+                    },
+                ))
+                .push(favorite_button(
+                    ui,
+                    &self.favorites,
+                    Favorite::Animation(scene.name),
+                    widths[3],
+                ))
+                .align_y(iced::Alignment::Center)
+                .width(Fill)
+                .spacing(4);
+                striped_row(
+                    ui,
+                    cells,
+                    index,
+                    self.selected == scene.name,
+                    (studio.installed && !studio.busy())
+                        .then_some(Message::Action(Action::SelectScene(scene.name))),
+                )
+            },
+        )
+        .row_height(ROW_HEIGHT)
+        .build();
+        let results: Element<'_, _> = if self.visible.is_empty() {
+            container(text("No matching cutscenes."))
+                .padding(10)
+                .height(LIST_HEIGHT)
+                .into()
+        } else {
+            container(items).height(LIST_HEIGHT).width(Fill).into()
+        };
+        let table = DataTable::new(header, results).width(Fill).build();
+
+        let busy = studio.busy();
+        let timeline = studio.active && studio.duration > 0 && !busy;
+        let position = studio.displayed_position();
+        let slider = Slider::new(0..=studio.duration.max(1), position, Message::Seek)
+            .with_appearance(ui.appearance)
+            .on_release(Message::SeekDone)
+            .width(Fill)
+            .enabled(timeline);
+        let time = format!(
+            "{:.3} / {:.3} s",
+            position as f64 / 1000.,
+            studio.duration as f64 / 1000.
+        );
+        let transport = row![
+            text(time).size(13).width(Fill),
+            icon_button(
+                ui,
+                if studio.playing { "Pause" } else { "Play" },
+                if studio.playing {
+                    include_bytes!("icons/pause.svg")
+                } else {
+                    include_bytes!("icons/play_arrow.svg")
+                },
+                Action::PlayPause,
+                timeline,
+                ButtonTone::Important
+            ),
+            action_button(ui, "−", Action::Step(false), timeline),
+            action_button(ui, "+", Action::Step(true), timeline),
+            text("Step (s)").size(13),
+            ui.text_input("0.2", &studio.step)
+                .width(62)
+                .on_input(|value| Message::Action(Action::StepSize(value)))
+                .build(),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center);
+        let mut content = column![search, table, transport, slider].spacing(6);
+        if !studio.jumps.is_empty() && studio.duration > 0 {
+            let mut markers = Row::new().height(9).width(Fill);
+            let mut previous = 0;
+            for position in studio
+                .jumps
+                .iter()
+                .copied()
+                .filter(|&position| position < studio.duration)
+            {
+                let point = (u64::from(position) * 1000 / u64::from(studio.duration)) as u16;
+                if point > previous {
+                    markers = markers
+                        .push(iced::widget::space().width(Length::FillPortion(point - previous)));
+                }
+                markers = markers.push(
+                    text("│")
+                        .size(9)
+                        .color(iced::Color::from_rgb8(244, 160, 72)),
+                );
+                previous = point;
+            }
+            content = content.push(
+                markers.push(iced::widget::space().width(Length::FillPortion(1000 - previous))),
+            );
+        }
+        let mut modes = row![check(
+            ui,
+            "Full Scene (include gaps)",
+            studio.full_scene,
+            timeline && studio.is_scene,
+            Action::FullScene
+        )]
+        .spacing(10);
+        if let Some(original) = studio.original {
+            modes = modes.push(
+                text(format!(
+                    "Original cutscene time {:.3} s{}",
+                    original as f64 / 1000.,
+                    if studio.in_shot {
+                        ""
+                    } else {
+                        " · Character absent"
+                    }
+                ))
+                .size(13),
+            );
+        }
+        content.push(modes).into()
+    }
+}
+
+fn panel<'a>(ui: UiContext, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
+    Panel::new(ui.appearance, body)
+        .width(Fill)
+        .padding(10)
+        .into()
+}
+
+fn action_button(
+    ui: UiContext,
+    label: &'static str,
+    action: Action,
+    enabled: bool,
+) -> Element<'static, Message> {
+    ui.button(label)
+        .enabled(enabled)
+        .on_press(Message::Action(action))
+        .build()
+}
+
+fn check(
+    ui: UiContext,
+    label: &'static str,
+    checked: bool,
+    enabled: bool,
+    action: impl Fn(bool) -> Action + 'static,
+) -> Element<'static, Message> {
+    ui.checkbox(checked)
+        .label(label)
+        .enabled(enabled)
+        .on_toggle(move |value| Message::Action(action(value)))
+        .into()
+}
+
+fn choice<T>(
+    ui: UiContext,
+    options: &[T],
+    value: T,
+    enabled: bool,
+    action: impl Fn(T) -> Action + 'static,
+) -> Element<'static, Message>
+where
+    T: Clone + PartialEq + ToString + 'static,
+{
+    Dropdown::new(ui.appearance, options.to_vec(), Some(value), move |value| {
+        Message::Action(action(value))
+    })
+    .enabled(enabled)
+    .width(Fill)
+    .build()
+}
+
+fn folder_row<'a>(
+    ui: UiContext,
+    path: &'a std::path::Path,
+    folder: Folder,
+) -> Element<'a, Message> {
+    row![
+        container(
+            text(path.display().to_string())
+                .size(12)
+                .wrapping(iced::widget::text::Wrapping::None)
+        )
+        .width(Fill)
+        .clip(true),
+        action_button(ui, "Browse…", Action::Folder(folder), true),
+    ]
+    .spacing(6)
+    .align_y(iced::Alignment::Center)
+    .into()
+}
+
+fn save_folder_row<'a>(
+    ui: UiContext,
+    path: &std::path::Path,
+    folder: Folder,
+    edit: fn(String) -> Action,
+) -> Element<'a, Message> {
+    row![
+        text("Save to").size(13),
+        ui.text_input("Output folder", &path.to_string_lossy())
+            .width(Fill)
+            .on_input(move |value| Message::Action(edit(value)))
+            .build(),
+        action_button(ui, "Browse…", Action::Folder(folder), true),
+    ]
+    .spacing(6)
+    .align_y(iced::Alignment::Center)
+    .into()
+}
+
+fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Element<'a, Message> {
+    let query = studio.saved_search.trim().to_lowercase();
+    let mut matches: Vec<_> = studio
+        .poses
+        .iter()
+        .filter(|pose| pose.name.to_lowercase().contains(&query))
+        .collect();
+    if let Some(first) = layout.pose_favorites_first {
+        matches.sort_by_key(|pose| {
+            layout
+                .favorites
+                .contains("saved_poses", &pose.path.to_string_lossy())
+                != first
+        });
+    }
+    let indicator = match layout.pose_favorites_first {
+        Some(true) => " ▾",
+        Some(false) => " ▴",
+        None => "",
+    };
+    let favorite_maximum = (layout.width - 140.).max(FAVORITE_MINIMUM);
+    let favorite_width = layout.pose_favorite_width.min(favorite_maximum);
+    let divider = ColumnResize::new(ui.appearance, favorite_width)
+        .leading(true)
+        .limits(FAVORITE_MINIMUM, favorite_maximum)
+        .on_resize(|width| Message::Layout(LayoutMessage::ResizePoseFavorites(width)))
+        .build();
+    let header = row![
+        container(list_text("Name")).width(Fill).padding([2, 4]),
+        row![
+            divider,
+            ui.button(format!("Favorite{indicator}"))
+                .width(Fill)
+                .height(26)
+                .padding([2, 4])
+                .borderless()
+                .on_press(Message::Layout(LayoutMessage::SortPoseFavorites))
+                .build(),
+        ]
+        .width(favorite_width)
+        .align_y(iced::Alignment::Center),
+    ]
+    .width(Fill)
+    .align_y(iced::Alignment::Center)
+    .spacing(4)
+    .padding(iced::Padding {
+        left: 6.,
+        right: 22.,
+        ..Default::default()
+    });
+    let results: Element<'_, _> = if matches.is_empty() {
+        container(text("No matching saved poses.").size(13))
+            .height(LIST_HEIGHT)
+            .padding(8)
+            .into()
+    } else {
+        let list = VirtualList::new(ui.appearance, matches.len(), 0, move |index| {
+            let pose = matches[index];
+            let cells = row![
+                container(list_text(pose.name.as_str()))
+                    .width(Fill)
+                    .padding([0, 4])
+                    .clip(true),
+                favorite_button(
+                    ui,
+                    &layout.favorites,
+                    Favorite::Pose(pose.path.clone()),
+                    favorite_width
+                ),
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center);
+            striped_row(
+                ui,
+                cells,
+                index,
+                studio.selected_pose.as_ref() == Some(pose),
+                (studio.installed && !studio.busy())
+                    .then_some(Message::Action(Action::SelectPose(pose.clone()))),
+            )
+        })
+        .row_height(ROW_HEIGHT)
+        .build();
+        container(list).width(Fill).height(LIST_HEIGHT).into()
+    };
+    column![
+        folder_row(ui, &studio.saved_folder, Folder::Saved),
+        ui.text_input("Search saved poses", &studio.saved_search)
+            .on_input(|value| Message::Action(Action::SavedSearch(value)))
+            .build(),
+        DataTable::new(header, results).width(Fill).build(),
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn favorite_button(
+    ui: UiContext,
+    favorites: &Favorites,
+    favorite: Favorite,
+    width: f32,
+) -> Element<'_, Message> {
+    let (group, key) = favorite.key();
+    let selected = favorites.contains(group, &key);
+    let bytes: &'static [u8] = if selected {
+        include_bytes!("icons/star.svg")
+    } else {
+        include_bytes!("icons/star_border.svg")
+    };
+    let icon = svg(svg::Handle::from_memory(bytes))
+        .width(18)
+        .height(18)
+        .style(move |theme, _| {
+            let tokens = ui.appearance.tokens(theme);
+            let ink = if selected {
+                let important = tokens.visual.important.normal;
+                match important.fill {
+                    Some(sk_iced::visual::Fill::Solid(ink)) => ink.color(),
+                    _ => color(tokens.accent),
+                }
+            } else {
+                color(tokens.secondary)
+            };
+            svg::Style { color: Some(ink) }
+        });
+    Button::new(ui.appearance, Policy::DISABLED)
+        .icon(icon)
+        .width(width)
+        .height(ROW_HEIGHT - 2.)
+        .padding(0)
+        .borderless()
+        .style(move |theme, status| {
+            let t = ui.appearance.tokens(theme);
+            let opacity = match status {
+                button::Status::Hovered => t.opacity_hover,
+                button::Status::Pressed => t.opacity_pressed,
+                _ => 0.,
+            };
+            button::Style {
+                background: Some(
+                    color(if selected { t.accent } else { t.text })
+                        .scale_alpha(opacity as f32)
+                        .into(),
+                ),
+                ..Default::default()
+            }
+        })
+        .on_press(Message::Layout(LayoutMessage::ToggleFavorite(favorite)))
+        .build()
+}
+
+fn view_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
+    let enabled = studio.active && studio.in_shot && !studio.busy();
+    let mut controls = column![
+        Tooltip::new(
+            ui.appearance,
+            FormField::new(
+                ui.appearance,
+                "Placement",
+                choice(
+                    ui,
+                    &["Above map", "In-game"],
+                    if studio.world_placement {
+                        "In-game"
+                    } else {
+                        "Above map"
+                    },
+                    studio.installed && !studio.busy(),
+                    |value| Action::WorldPlacement(value == "In-game"),
+                )
+            )
+            .label_width(88)
+            .build(),
+            "Choose where the preview appears relative to the map.",
+        )
+        .build(),
+        Tooltip::new(
+            ui.appearance,
+            FormField::new(
+                ui.appearance,
+                "Follow",
+                choice(
+                    ui,
+                    &TRACKING_MODES,
+                    TRACKING_MODES[studio.tracking],
+                    !studio.busy(),
+                    |value| {
+                        Action::Tracking(
+                            TRACKING_MODES
+                                .iter()
+                                .position(|&item| item == value)
+                                .unwrap_or(DEFAULT_TRACKING),
+                        )
+                    }
+                )
+            )
+            .label_width(88)
+            .build(),
+            "Choose what the camera tracks. Fixed keeps its aim steady.",
+        )
+        .build(),
+    ]
+    .spacing(5);
+    let fov = Slider::new(FOV_RANGE, studio.fov, |degrees| {
+        Message::Action(Action::FieldOfView(degrees))
+    })
+    .with_appearance(ui.appearance)
+    .width(Fill)
+    .enabled(enabled);
+    controls = controls
+        .push(
+            FormField::new(
+                ui.appearance,
+                "FOV",
+                row![
+                    fov,
+                    ui.text_input("45", &studio.fov_text)
+                        .width(54)
+                        .enabled(enabled)
+                        .on_input(|value| Message::Action(Action::FieldOfViewText(value)))
+                        .build(),
+                ]
+                .spacing(7)
+                .align_y(iced::Alignment::Center),
+            )
+            .label_width(88)
+            .build(),
+        )
+        .push(
+            row![
+                material_tab(
+                    ui,
+                    Message::Action(Action::ModelSliders(true)),
+                    "Model",
+                    studio.model_sliders
+                ),
+                material_tab(
+                    ui,
+                    Message::Action(Action::ModelSliders(false)),
+                    "Camera",
+                    !studio.model_sliders
+                ),
+            ]
+            .spacing(6),
+        );
+    for (index, label) in [
+        (0, "Yaw (Z-axis)"),
+        (4, "Pitch (Y-axis)"),
+        (5, "Roll (X-axis)"),
+        (1, "X offset"),
+        (2, "Y offset"),
+        (3, "Z offset"),
+    ] {
+        let limit = studio.view_axis_limit(index);
+        let axis = Slider::new(-limit..=limit, studio.slider_axes()[index], move |value| {
+            Message::Action(Action::Axis(index, value))
+        })
+        .with_appearance(ui.appearance)
+        .width(Fill)
+        .enabled(enabled);
+        let value = ui
+            .text_input("0", &studio.axis_text[index])
+            .width(54)
+            .enabled(enabled)
+            .on_input(move |value| Message::Action(Action::AxisText(index, value)))
+            .build();
+        let adjustment = row![axis, value]
+            .spacing(7)
+            .align_y(iced::Alignment::Center);
+        controls = controls.push(
+            FormField::new(ui.appearance, label, adjustment)
+                .label_width(88)
+                .build(),
+        );
+    }
+    let reset = icon_button(
+        ui,
+        "Reset Values",
+        include_bytes!("icons/replay.svg"),
+        Action::ResetCamera,
+        enabled,
+        ButtonTone::Default,
+    );
+    let input_switch = ToggleSwitch::new(ui.appearance, ui.motion, studio.keyboard_camera)
+        .enabled(enabled || studio.keyboard_camera)
+        .on_toggle(|value| Message::Action(Action::KeyboardCamera(value)))
+        .build();
+    let party_switch = ToggleSwitch::new(ui.appearance, ui.motion, studio.hide_party)
+        .on_toggle(|value| Message::Action(Action::HideParty(value)))
+        .build();
+    let controls = controls.push(
+        row![party_switch, text("Hide party members").size(12)]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+    );
+    controls
+        .push(
+            row![
+                input_switch,
+                text("Enable camera controls").size(12),
+                iced::widget::space().width(Fill),
+                reset,
+            ]
+            .spacing(8)
+            .align_y(iced::Alignment::Center),
+        )
+        .into()
+}
+
+fn pose_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
+    column![
+        row![
+            check(
+                ui,
+                "Enable physics",
+                studio.physics,
+                !studio.busy(),
+                Action::Physics
+            ),
+            check(ui, "Enable wind", studio.wind, !studio.busy(), Action::Wind)
+        ]
+        .spacing(8),
+        FormField::new(
+            ui.appearance,
+            "Pose name",
+            ui.text_input("Pose name", &studio.pose_name)
+                .on_input(|value| Message::Action(Action::PoseName(value)))
+                .build()
+        )
+        .label_width(74)
+        .build(),
+        save_folder_row(ui, &studio.pose_folder, Folder::Pose, Action::PoseFolder),
+        container(icon_button(
+            ui,
+            "Save Pose",
+            include_bytes!("icons/save.svg"),
+            Action::SavePose,
+            studio.active && studio.duration > 0 && studio.in_shot && !studio.busy(),
+            ButtonTone::Important
+        ))
+        .align_right(Fill),
+    ]
+    .spacing(7)
+    .into()
+}
+
+fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
+    let enabled = !studio.busy();
+    column![
+        row![
+            column![
+                text("Capture").size(13),
+                choice(
+                    ui,
+                    &["Portrait", "Full Game View"],
+                    if studio.portrait {
+                        "Portrait"
+                    } else {
+                        "Full Game View"
+                    },
+                    enabled,
+                    |value| Action::Portrait(value == "Portrait")
+                )
+            ]
+            .spacing(4)
+            .width(Fill),
+            column![
+                text("Lighting").size(13),
+                choice(ui, &LIGHTING, LIGHTING[studio.lighting], enabled, |value| {
+                    Action::Lighting(LIGHTING.iter().position(|item| *item == value).unwrap_or(0))
+                })
+            ]
+            .spacing(4)
+            .width(Fill),
+        ]
+        .spacing(8),
+        row![
+            column![
+                text("Upscale").size(13),
+                choice(
+                    ui,
+                    &["1×", "2×", "4×"],
+                    match studio.scale {
+                        1 => "1×",
+                        4 => "4×",
+                        _ => "2×",
+                    },
+                    enabled,
+                    |value| Action::Scale(if value == "4×" {
+                        4
+                    } else if value == "1×" {
+                        1
+                    } else {
+                        2
+                    })
+                )
+            ]
+            .spacing(4)
+            .width(Fill),
+            column![
+                text("Quality").size(13),
+                choice(
+                    ui,
+                    &["Current settings", "Max settings"],
+                    if studio.max_quality {
+                        "Max settings"
+                    } else {
+                        "Current settings"
+                    },
+                    enabled,
+                    |value| Action::MaxQuality(value == "Max settings")
+                )
+            ]
+            .spacing(4)
+            .width(Fill),
+        ]
+        .spacing(8),
+        FormField::new(
+            ui.appearance,
+            "Size presets",
+            Dropdown::new(
+                ui.appearance,
+                studio.size_presets(),
+                Some(studio.output_size.clone()),
+                |value| Message::Action(Action::Size(value)),
+            )
+            .width(Fill)
+            .enabled(enabled)
+            .build(),
+        )
+        .label_width(88)
+        .build(),
+        row![
+            check(
+                ui,
+                "Show frame",
+                studio.show_frame,
+                enabled,
+                Action::ShowFrame
+            ),
+            check(
+                ui,
+                "Remove background",
+                studio.transparent,
+                enabled,
+                Action::Transparent
+            )
+        ]
+        .spacing(8),
+        save_folder_row(
+            ui,
+            &studio.screenshot_folder,
+            Folder::Screenshot,
+            Action::ScreenshotFolder
+        ),
+        container(icon_button(
+            ui,
+            "Take Screenshot",
+            include_bytes!("icons/photo_camera.svg"),
+            Action::Screenshot,
+            studio.active && studio.in_shot && enabled,
+            ButtonTone::Important
+        ))
+        .align_right(Fill),
+    ]
+    .spacing(6)
+    .into()
+}
+
+fn list_text<'a>(value: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
+    text(value)
+        .size(12)
+        .wrapping(iced::widget::text::Wrapping::None)
+}
+
+fn striped_row<'a>(
+    ui: UiContext,
+    content: impl Into<Element<'a, Message>>,
+    index: usize,
+    selected: bool,
+    message: Option<Message>,
+) -> Element<'a, Message> {
+    Button::custom(
+        ui.appearance,
+        Policy::DISABLED,
+        button(content)
+            .height(ROW_HEIGHT)
+            .width(Fill)
+            .padding([1, 6])
+            .on_press_maybe(message)
+            .style(move |theme, status| {
+                let t = ui.appearance.tokens(theme);
+                let amount = if selected {
+                    t.opacity_selected
+                } else {
+                    match status {
+                        button::Status::Hovered => t.opacity_hover,
+                        button::Status::Pressed => t.opacity_pressed,
+                        _ if index % 2 == 1 => 0.035,
+                        _ => 0.,
+                    }
+                };
+                button::Style {
+                    background: Some(
+                        blend(t.surface, if selected { t.accent } else { t.text }, amount).into(),
+                    ),
+                    text_color: color(t.secondary),
+                    border: iced::Border {
+                        radius: 3.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            }),
+    )
+    .feedback(false)
+    .build()
+}
+
+fn icon_button(
+    ui: UiContext,
+    label: &'static str,
+    bytes: &'static [u8],
+    action: Action,
+    enabled: bool,
+    tone: ButtonTone,
+) -> Element<'static, Message> {
+    let icon = svg(svg::Handle::from_memory(bytes))
+        .width(16)
+        .height(16)
+        .style(move |theme, _| {
+            let tokens = ui.appearance.tokens(theme);
+            let status = if enabled {
+                button::Status::Active
+            } else {
+                button::Status::Disabled
+            };
+            let style = if tone == ButtonTone::Important {
+                tokens.button(true, false)(theme, status)
+            } else {
+                tokens.toggle_button(false)(theme, status)
+            };
+            svg::Style {
+                color: Some(style.text_color),
+            }
+        });
+    ui.button(label)
+        .content(
+            row![icon, text(label).size(13)]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
+        )
+        .tone(tone)
+        .enabled(enabled)
+        .on_press(Message::Action(action))
+        .build()
+}
+
+fn fitted_columns(preferred: [f32; 4], width: f32) -> [f32; 4] {
+    let extra: f32 = preferred
+        .iter()
+        .zip(COLUMN_MINIMUMS)
+        .map(|(w, min)| w - min)
+        .sum();
+    let available = (width - 224. - COLUMN_MINIMUMS.iter().sum::<f32>()).max(0.);
+    let scale = if extra > available {
+        available / extra
+    } else {
+        1.
+    };
+    std::array::from_fn(|index| {
+        COLUMN_MINIMUMS[index] + (preferred[index] - COLUMN_MINIMUMS[index]) * scale
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favorites_persist_and_toggle_independently() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("favorites.json");
+        let animation = Favorite::Animation("EV_COMON_001");
+        let pose = Favorite::Pose(PathBuf::from("EV_COMON_001"));
+
+        let mut favorites = Favorites::read(&path).unwrap();
+        favorites.toggle(&path, &animation).unwrap();
+        favorites.toggle(&path, &pose).unwrap();
+
+        let mut favorites = Favorites::read(&path).unwrap();
+        assert!(favorites.contains("animations", "EV_COMON_001"));
+        assert!(favorites.contains("saved_poses", "EV_COMON_001"));
+        favorites.toggle(&path, &animation).unwrap();
+
+        let favorites = Favorites::read(&path).unwrap();
+        assert!(!favorites.contains("animations", "EV_COMON_001"));
+        assert!(favorites.contains("saved_poses", "EV_COMON_001"));
+    }
+
+    #[test]
+    fn column_widths_keep_space_for_description_on_a_narrow_window() {
+        let widths = fitted_columns([300., 270., 100., 160.], 620.);
+        assert!(widths.iter().sum::<f32>() <= 396.01);
+        assert!(
+            widths
+                .iter()
+                .zip(COLUMN_MINIMUMS)
+                .all(|(width, min)| *width >= min)
+        );
+        assert_eq!(
+            fitted_columns([158., 174., 76., 120.], 1180.),
+            [158., 174., 76., 120.]
+        );
+        assert!(
+            character_scenes("PC0002")
+                .iter()
+                .any(|scene| scene.name == "EV_CORLE_0500")
+        );
+    }
+}
+
+fn material_tab(
+    ui: UiContext,
+    message: Message,
+    label: &'static str,
+    selected: bool,
+) -> Element<'static, Message> {
+    let indicator = container(iced::widget::space().width(Fill).height(3)).style(move |theme| {
+        container::Style {
+            background: selected.then(|| color(ui.appearance.tokens(theme).accent).into()),
+            ..Default::default()
+        }
+    });
+    let content = column![
+        container(text(label).size(13)).center_x(Fill).center_y(37),
+        indicator,
+    ]
+    .width(126);
+    let tab = button(content)
+        .padding(0)
+        .on_press(message)
+        .style(move |theme, status| {
+            let t = ui.appearance.tokens(theme);
+            button::Style {
+                background: match status {
+                    button::Status::Hovered => {
+                        Some(blend(t.surface, t.text, t.opacity_hover).into())
+                    }
+                    button::Status::Pressed => {
+                        Some(blend(t.surface, t.text, t.opacity_pressed).into())
+                    }
+                    _ => None,
+                },
+                text_color: color(if selected { t.accent } else { t.secondary }),
+                ..Default::default()
+            }
+        });
+    Tab::custom(Button::custom(ui.appearance, Policy::DISABLED, tab).feedback(false)).build()
+}
+
+fn camera_controls_banner(ui: UiContext) -> Element<'static, Message> {
+    let guide = column![
+        text("Keyboard   WASD move · Space/Ctrl up/down · IJKL rotate · Q/E roll · Esc turn off")
+            .size(12),
+        text(
+            "Controller   Left stick move · D-pad fine movement · Right stick look · LT/RT down/up"
+        )
+        .size(12),
+    ]
+    .spacing(3);
+    container(Panel::new(ui.appearance, guide).padding(8).width(Fill))
+        .padding([0, PAGE_GUTTER])
+        .width(Fill)
+        .into()
+}
+
+fn activity_footer<'a>(ui: UiContext, studio: &'a Studio) -> Element<'a, Message> {
+    let status = studio.activity();
+    let track: Element<'_, Message> = if status.is_some() {
+        let phase = if ui.motion.enabled() {
+            studio.progress_phase()
+        } else {
+            750
+        };
+        let before = phase.min(3000 - phase);
+        let after = 1500 - before;
+        let segment = container(iced::widget::space().width(Fill).height(4))
+            .width(Length::FillPortion(500))
+            .style(move |theme| container::Style {
+                background: Some(color(ui.appearance.tokens(theme).accent).into()),
+                ..Default::default()
+            });
+        let mut track = row![].width(Fill);
+        if before > 0 {
+            track = track.push(iced::widget::space().width(Length::FillPortion(before)));
+        }
+        track = track.push(segment);
+        if after > 0 {
+            track = track.push(iced::widget::space().width(Length::FillPortion(after)));
+        }
+        container(track)
+            .width(Fill)
+            .style(move |theme| container::Style {
+                background: Some(color(ui.appearance.tokens(theme).border).into()),
+                ..Default::default()
+            })
+            .into()
+    } else {
+        iced::widget::space().height(4).into()
+    };
+    let end_preview = ui
+        .button("End Preview Session")
+        .tone(ButtonTone::Warning)
+        .enabled(!studio.busy() && studio.active)
+        .on_press(Message::ClosePreview)
+        .build();
+    let status = row![
+        container(text(status.unwrap_or(&studio.notice)).size(13)).width(Fill),
+        end_preview,
+    ]
+    .spacing(12)
+    .align_y(iced::Alignment::Center);
+    container(column![status, track].spacing(5))
+        .padding([6, PAGE_GUTTER])
+        .width(Fill)
+        .into()
+}

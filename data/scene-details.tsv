@@ -1,0 +1,756 @@
+Scene	Chapter	Description	AuthoredTitle
+EV_COMON_0010		Summoning Ifrit	イフリート
+EV_COMON_0020		Summoning a Chocobo	チョコボ
+EV_COMON_0030		Summoning Shiva	シヴァ
+EV_COMON_0050		Summoning Leviathan	リヴァイアサン
+EV_COMON_0070		Summoning Ramuh	ラムウ
+EV_COMON_1010		Titan’s Summon Finisher	タイタン：召喚必殺技
+EV_COMON_1011		Titan’s VR Finisher	タイタン：VRバトル必殺技
+EV_COMON_1020		Kujata’s Summon Finisher	クジャタ：召喚必殺技
+EV_COMON_1021		Kujata’s VR Finisher	クジャタ：VRバトル必殺技
+EV_COMON_1030		Odin’s Summon Finisher	オーディン：召喚必殺技
+EV_COMON_1031		Odin’s VR Finisher	オーディン：VRバトル必殺技
+EV_COMON_1040		Bahamut Arisen Summon Finisher	バハムート改：召喚必殺技
+EV_COMON_1041		Bahamut Arisen VR Finisher	バハムート改：VRバトル必殺技
+EV_COMON_1050		Phoenix’s Summon Finisher	フェニックス：召喚必殺技
+EV_COMON_1051		Phoenix’s VR Finisher	フェニックス：VRバトル必殺技
+EV_COMON_1060		Alexander’s Summon Finisher	アレクサンダー：召喚必殺技
+EV_COMON_1061		Alexander’s VR Finisher	アレクサンダー：VRバトル必殺技
+EV_COMON_1070		Gilgamesh’s Summon Finisher	ギルガメッシュ：召喚必殺技
+EV_COMON_1071		Gilgamesh’s VR Finisher	ギルガメッシュ：VRバトル必殺技
+EV_COMON_2000	12	Chadley’s Ark	チャドリーの方舟
+EV_COMON_2002	12	Chadley’s Ark Mascot	チャドリーの方舟 着ぐるみ
+EV_COMON_2004	12	Chadley’s Ark Hologram	チャドリーの方舟 ホログラム
+EV_COMON_2010	12	Inside Chadley’s Ark	チャドリーの方舟 本編
+EV_COMON_2110	12	Chadley’s VR Simulation Begins	チャドリーVR開始
+EV_COMON_2111	12	Entering Chadley’s VR Simulation	チャドリーVR突入演出
+EV_COMON_2112	12	Alternate VR Simulation Entrance	チャドリーVR突入演出汎用ルート用
+EV_COMON_3000	12	Moogle Merchant’s First Request	モーグリ店長からの依頼・初回訪問時
+EV_COMON_3010	12	What We Inherit	受け継がれるもの
+EV_COMON_3110	12	Chocobo Sage’s First Hallucination	リドラルの幻覚?
+EV_COMON_3120	12	Chocobo Sage’s Second Hallucination	リドラルの幻覚②
+EV_COMON_3130	12	Chocobo Sage’s Third Hallucination	リドラルの幻覚③
+EV_COMON_3140	12	Chocobo Sage’s Fourth Hallucination	リドラルの幻覚④
+EV_COMON_9998		Visual Effects Test	エフェクト対応用ダミー
+EV_CORLE_0100	6	Welcome to Costa del Sol	コスタへようこそ！
+EV_CORLE_0200	6	Johnny Makes an Entrance	ジョニー登場
+EV_CORLE_0300	6	Johnny’s Seaside Inn	ジョニーの城
+EV_CORLE_0350	6	Companion Card Promotion	キャンペーンのご招待①
+EV_CORLE_0400	6	Barret Voices His Concerns	バレットの懸念
+EV_CORLE_0410	6	Gaps in Cloud’s Memory	抜け落ちた記憶
+EV_CORLE_0500	6	Costa del Amor Fashion Show	ファッションショー
+EV_CORLE_0510	6	Stir on the Beach	ざわめくビーチ
+EV_CORLE_0600	6	Hojo’s Beach Show	宝条ビーチショー
+EV_CORLE_0650	6	Sunset over Costa del Sol	夕景のコスタ
+EV_CORLE_0700	6	Aerith at the Shoreline	波打ち際のエアリス
+EV_CORLE_0800	6	Johnny Gets Back Up	ジョニーの再起
+EV_CORLE_0900	6	Yuffie’s Recruitment Pitch	ユフィの勧誘
+EV_CORLE_0901	6	Yuffie’s Illustrated Recruitment Pitch	ユフィの勧誘 2D演出
+EV_CORLE_0902	6	Back from Yuffie’s Pitch	ユフィの勧誘 戻り
+EV_CORLE_0910	7	Yuffie Joins the Party	ユフィ仲間になる
+EV_CORLE_5000	7	Mount Corel Trail Entrance	コレル山山道入り口
+EV_CORLE_5120	7	The Huge Materia Project	ヒュージマテリアプロジェクト
+EV_CORLE_5122	7	Return from Huge Materia Flashback	ヒュージマテリアプロジェクト回想戻り
+EV_CORLE_5130	7	Aerith’s Group Continues On	エアリス組移動再開
+EV_CORLE_5190	7	Wutai’s Political Situation	ウータイの体制
+EV_CORLE_5192	7	Wutai Conversation Resumes	ウータイの体制 戻り1
+EV_CORLE_5194	7	Wutai Conversation Continues	ウータイの体制 戻り2
+EV_CORLE_5196	7	Return from Glenn’s Flashback	ウータイの体制 グレン回想戻り
+EV_CORLE_5230	7	Monster Below the Mako Reactor	魔晄炉溜まりの怪物
+EV_CORLE_5240	7	Elevator Down to the Mine	エレベーターから炭鉱へ
+EV_CORLE_5250	7	The Mountain Drawbridge	跳ね橋
+EV_CORLE_5440	7	Lowering the Drawbridge	跳ね橋をおろす
+EV_CORLE_5510	7	Setting Out from the Mine	出発
+EV_CORLE_5530	7	Reunion at the Suspension Bridge	吊り橋で合流
+EV_CORLE_5550	7	North Corel Confronts Barret	憎まれるバレット
+EV_CORLE_5600	7	Inside the Corel Clinic	コレル診療所内
+EV_CORLE_5650	7	At the Ropeway Station	ロープウェイ乗り場
+EV_CORLE_5660	7	Corel Village Six Years Earlier	６年前のコレル村
+EV_CORLE_5670	7	Flashback at the Chief’s House	回想 村長の家 ６年前
+EV_CORLE_5680	7	Back at the Ropeway	ロープウェイ乗り場
+EV_CORLE_5690	7	Onward to the Gold Saucer	ゴールドソーサーへ
+EV_CORLE_6000	9	Giant Rises from the Sand	砂の巨人あらわる
+EV_CORLE_6010	9	Fourth Cactuar Mission Complete	サボテンミッション成功・四号基
+EV_CORLE_8010	6	Tifa and Aerith Face Capture Robot	捕獲メカ参戦 ティファ・エアリス
+EV_CORLE_8011	6	Barret and Red Face Capture Robot	捕獲メカ参戦 バレット・レッド13
+EV_CORLE_8020	6	Yuffie Joins the Capture Robot Fight	捕獲メカ参戦：フェーズ２ユフィ登場
+EV_CORLE_8030	6	Johnny Joins the Beach Fight	捕獲メカ参戦：フェーズ３ジョニー勧誘
+EV_CORLE_8090	6	Beach Boss Battle Ends	ボスバトル終了
+EV_CORLE_8510	7	Reunion with the Turks	タークスとの再会
+EV_CORLE_8520	7	Modified Heligunner Phase Transition	ヘリガンナー改フェーズ切り替え
+EV_CORLE_8590	7	Modified Heligunner Defeated	ヘリガンナー改に勝利
+EV_CORLE_8610	7	Harassing the Baby Birds	ヒナイジメ
+EV_CORLE_8620	7	Gigatrice Fight Phase Transition	ギガトリス戦フェーズ切り替え
+EV_CORLE_8690	7	Parent Bird Defeated	オヤトリスに勝利
+EV_COSME_0010	9	Tiny Bronco Takes Flight	空駆けるタイニーブロンコ
+EV_COSME_0050	10	Landing in the Wasteland	荒野に到着
+EV_COSME_0080	10	Nanaki Comes Home	ナナキの帰郷
+EV_COSME_0090	10	A New Wanted Poster	新たな手配書
+EV_COSME_0100	10	Parting with Red XIII	レッドⅩⅢとの別れ
+EV_COSME_0170	10	Meeting Bugenhagen	ブーゲンハーゲン
+EV_COSME_0210	10	Learning About the Lifestream	星命学習機
+EV_COSME_0230	10	Tifa’s Uneasy Reaction	ティファの戸惑い
+EV_COSME_0310	10	Tifa Shares Her Story	ティファの語り
+EV_COSME_0330	10	Planetology Ceremony from Afar	星送りの儀・遠景
+EV_COSME_0450	10	A Moment with Aerith	エアリス：好感度イベント
+EV_COSME_0600	10	Statues of the Four Warriors	四軍神の像
+EV_COSME_0660	10	The Door Opens	開かれる扉
+EV_COSME_0680	10	Pool of Blood	血の池
+EV_COSME_0840	10	Seto the Great Warrior	偉大な戦士セト
+EV_COSME_0870	10	The Secret Cove	秘密の入江
+EV_COSME_1010	10	Sea of Mystery	神秘の海
+EV_COSME_1180	10	Making the Connection	接続
+EV_COSME_1190	10	Reaching the Destination	到着
+EV_COSME_1200	10	The First Warrior Statue	戦士像Ａ
+EV_COSME_1240	10	An Innocent Wish	無垢なる願い
+EV_COSME_1241	10	Inside the Feathered Space	無垢なる願い 羽の空間
+EV_COSME_1242	10	Return from the Vision	無垢なる願い 戻り
+EV_COSME_1260	10	A Long Held Wish	悲願
+EV_COSME_1270	10	Making It Back Alive	生還
+EV_COSME_1300	10	The Shinra Terminal	神羅の端末
+EV_COSME_1320	10	Black Robes on the Move	黒マントの動き
+EV_COSME_5060	10	River of Lights Ceremony	星送り
+EV_COSME_5100	10	First Fence Defense Failed	柵防衛失敗1
+EV_COSME_5110	10	Second Fence Defense Failed	柵防衛失敗2
+EV_COSME_5120	10	Third Fence Defense Failed	柵防衛失敗3
+EV_COSME_8010	10	Gathering Spirits of the Gi	亡霊の淀み
+EV_COSME_8020	10	Gi Nattak Phase Transition	ギ・ナタタク戦フェーズ切り替え
+EV_COSME_8090	10	The Trial Ends	試験終了
+EV_FOREE_0020	13	The Junon Airfield	ジュノンのエアポート
+EV_FOREE_0030	13	The Temple’s Location Revealed	神殿の場所判明
+EV_FOREE_0070	13	Rufus and Hojo	ルーファウスと宝条
+EV_FOREE_0075	13	Activating the Keystone	キーストーンを起動する
+EV_FOREE_0090	13	Toward the Northern Continent	北の大陸へ
+EV_FOREE_0500	13	Cloud’s Party Approaches the Temple	神殿に向かうクラウドたち
+EV_FOREE_0530	13	Emerging from the Forest	森を抜けると
+EV_FOREE_0600	13	Aerith and Her Friends	エアリスとその仲間たち
+EV_FOREE_0630	13	Rufus’s Helicopter Approaches	ルーファウスのヘリ
+EV_FOREE_1000	13	Roche in a Black Robe	黒マントのローチェ
+EV_FOREE_1020	13	The Vast Temple Labyrinth	広大な迷宮
+EV_FOREE_1030	13	Turks Advance Through the Temple	神殿を進むタークス
+EV_FOREE_1080	13	Walking on the Ceiling	天井を歩く
+EV_FOREE_2000	13	The Platform Turns Violent	荒ぶる足場
+EV_FOREE_2160	13	Encountering Shinra Soldiers	神羅兵と遭遇
+EV_FOREE_2170	13	Shinra Soldiers Defeated	神羅兵を倒すと
+EV_FOREE_2171	13	Rewinding the Shinra Battle	神羅兵を倒すと 時間逆行演出
+EV_FOREE_2200	13	Aerith Loses Heart	落ち込むエアリス
+EV_FOREE_2220	13	The Well of Knowledge	知識の井戸
+EV_FOREE_2260	13	The Labyrinth Rearranges Itself	組み替わる迷宮
+EV_FOREE_2300	13	Unlocking the Shifting Labyrinth	組み替わる迷宮・解放
+EV_FOREE_2320	13	The Lifestream Rages Again	吹き荒れるライフストリーム再び
+EV_FOREE_2330	13	The Platform Collapses	崩壊する足場
+EV_FOREE_2360	13	The Iron Giant Appears	鉄巨人の登場
+EV_FOREE_2365	13	Reactivating a Temple Monument	モニュメント起動・２回目以降
+EV_FOREE_2370	13	The Temple Monument Collapses	倒壊するモニュメント
+EV_FOREE_2400	13	Deeper into the Shifting Labyrinth	組み替わる迷宮のつづき
+EV_FOREE_2410	13	Calming the Storm	おさめる・前半
+EV_FOREE_2420	13	The Mechanism Won’t Move	ギミックが動かない
+EV_FOREE_2480	13	The Lifestream Storm Subsides	嵐をおさめる・成功
+EV_FOREE_3000	13	A Place to Rest	憩いの場
+EV_FOREE_3010	13	Tseng and Aerith	ツォンとエアリス
+EV_FOREE_3020	13	Each Faces a Trial	それぞれの試練
+EV_FOREE_3040	13	The Trials Begin	試練が始まる
+EV_FOREE_3130	13	Red XIII Is Restrained	拘束されるレッドⅩⅢ
+EV_FOREE_3150	13	The Name Carved In	刻まれた名前
+EV_FOREE_3200	13	Tifa Enters Her Trial	試練の間_ティファ
+EV_FOREE_3210	13	Tifa’s Hometown Burns	燃える故郷
+EV_FOREE_3230	13	Tifa’s Father	ティファの父
+EV_FOREE_3250	13	Toward the Nibel Mako Reactor	ニブル魔晄炉へ
+EV_FOREE_3260	13	Tifa’s Father Is Struck Down	斬り捨てられた父親
+EV_FOREE_3300	13	Yuffie Enters Her Trial	試練の間_ユフィ
+EV_FOREE_3310	13	Yuffie Falls	落下するユフィ
+EV_FOREE_3340	13	Sonon’s Final Moments	ソノンの最後
+EV_FOREE_3400	13	Barret Enters His Trial	試練の間_バレット
+EV_FOREE_3410	13	Barret Reunites with Myrna	ミーナとの再会
+EV_FOREE_3420	13	The End of Corel Village	コレル村の最後
+EV_FOREE_3440	13	Myrna’s Final Moments	ミーナの最後
+EV_FOREE_3500	13	Aerith Enters Her Trial	試練の間_エアリス
+EV_FOREE_3510	13	Train to Sector Six	六番街スラム駅行きの列車
+EV_FOREE_3530	13	Ifalna Collapses	倒れたイファルナ
+EV_FOREE_3550	13	Elmyra Notices Aerith	エルミナが気づく
+EV_FOREE_3570	13	Ifalna’s Final Moments	イファルナの最後
+EV_FOREE_3571	13	Ifalna’s Final Moments Continue	イファルナの最後 続き
+EV_FOREE_3600	13	The Resting Place Rotates	回転する憩いの場
+EV_FOREE_3610	13	Aerith Shares Her Feelings	エアリスの想い
+EV_FOREE_3710	13	Mako Reactor One Memory	壱番魔晄炉の記憶 その２
+EV_FOREE_3740	13	A Memory of Biggs	ビッグスの記憶
+EV_FOREE_3750	13	A Memory of Jessie	ジェシーの記憶
+EV_FOREE_3770	13	The Flames of Hatred	燃えあがる憎しみの炎
+EV_FOREE_3800	13	Cloud Comes to His Senses	我に返るクラウド
+EV_FOREE_4000	13	The Mural Chamber	壁画の間
+EV_FOREE_4510	13	Signs of the Temple Collapsing	崩壊の予兆
+EV_FOREE_4520	13	Cid Outside the Temple	外にいるシド
+EV_FOREE_4530	13	The Turks Head Outside	外へ向かっているタークスたち
+EV_FOREE_4540	13	Vincent in the Doll Corridor	人形の回廊のヴィンセント
+EV_FOREE_4550	13	Cait Sith Begins the Escape	ケット・シー参上 逃走ゲームへ
+EV_FOREE_5010	13	Cait Sith Holds His Ground	ケット・シーの踏ん張り
+EV_FOREE_5030	13	The Exit Comes into View	出口が見えると
+EV_FOREE_5040	13	Cait Sith’s Final Stand	ケット・シーの最後
+EV_FOREE_5510	13	Cait Sith Number Two Appears	ケット・シー２号登場
+EV_FOREE_5520	13	Rufus and Hojo Aboard Shinra Helicopter	神羅ヘリのルーファウスと宝条
+EV_FOREE_5530	13	A Storm of Whispers	フィーラーの嵐
+EV_FOREE_5540	13	Struggle for the Black Materia	黒マテリアをめぐる攻防
+EV_FOREE_5570	13	Aerith’s Last Moments	エアリスの最後
+EV_FOREE_5572	13	Return from Aerith’s Flashback	エアリスの最後 回想戻り
+EV_FOREE_7010	14	Sephiroth’s Confession Part One	セフィロスの告解その１
+EV_FOREE_7030	14	Sephiroth’s Confession Part Two	セフィロスの告解その２
+EV_FOREE_7032	14	Return from Sephiroth’s Flashback	セフィロスの告解その２ 回想戻り
+EV_FOREE_7050	14	Sephiroth’s Confession Part Three	セフィロスの告解その３
+EV_FOREE_7070	14	Sephiroth’s Confession Part Four	セフィロスの告解その４
+EV_FOREE_7100	14	Sephiroth’s Confession Part Five	セフィロスの告解その５
+EV_FOREE_7110	14	Breaking the Worlds’ Barrier	レイヤーの壁を突破
+EV_FOREE_7120	14	Overlapping Sleeping Forests	重なった眠りの森
+EV_FOREE_7130	14	The White Sleeping Forest	白き眠りの森
+EV_FOREE_7180	14	Lost Time	失われたとき
+EV_FOREE_7181	14	Lost Time Continues	失われたとき つづき
+EV_FOREE_7190	14	The Real Sleeping Forest	現実の眠りの森
+EV_FOREE_7220	14	Vincent Beneath the Trees	木陰のヴィンセント
+EV_FOREE_7230	14	Arrival at the Forgotten Capital	忘らるる都に到着
+EV_FOREE_7235	14	Toward a Reunion of Worlds	リユニオンする世界へのつなぎ
+EV_FOREE_7250	14	Battling the White Whispers	白フィーラーとの戦い
+EV_FOREE_7258	14	White Whispers Defeated	白フィーラー戦に勝利
+EV_FOREE_7260	14	Breaking Through the Black Whispers	黒フィーラーの壁を突破
+EV_FOREE_7495	14	Farewell to Aerith in White Space	エアリスとの別れ 白背景
+EV_FOREE_7500	14	Farewell to Aerith	エアリスとの別れ
+EV_FOREE_7510	14	Aerith’s Burial Pool	エアリス水葬の泉
+EV_FOREE_7512	14	Return from the Burial Flashback	エアリス水葬の泉 回想戻り
+EV_FOREE_7520	14	Rufus and Colonel Glenn	ルーファウスとグレン大佐
+EV_FOREE_7522	14	Return from the Glenn Flashback	ルーファウスとグレン大佐 回想戻り
+EV_FOREE_7600	14	Midgar’s Mako Pool	ミッドガルの魔晄だまり
+EV_FOREE_7610	14	The Empty Church	無人の教会
+EV_FOREE_7630	14	The Black Robes Migrate	黒マント大移動
+EV_FOREE_7700	2	Gilgamesh Notices the Party	目をつけるギルガメッシュ
+EV_FOREE_7710	2	Gilgamesh Attacks First	斬り掛かるギルガメッシュ1
+EV_FOREE_7720	2	Gilgamesh Island Appears	ギルガメッシュアイランドの出現
+EV_FOREE_7730	2	Gilgamesh Attacks Again	斬り掛かるギルガメッシュ2
+EV_FOREE_7740	2	Gilgamesh Withdraws	退散
+EV_FOREE_7750	2	Chadley Intervenes	チャドリーの介入
+EV_FOREE_7760	2	Gilgamesh Takes a Nap	午睡中のギルガメッシュ
+EV_FOREE_7770	2	Gilgamesh in the Garden	厠にいるギルガメッシュ庭園
+EV_FOREE_7780	12	Gilgamesh Welcomes the Party	ギルガメッシュのお迎え
+EV_FOREE_7790	12	Dueling Gilgamesh	ギルガメッシュとの決闘
+EV_FOREE_7791	12	Gilgamesh Duel in White Space	ギルガメッシュとの決闘 白背景
+EV_FOREE_7792	12	Return to the Gilgamesh Duel	ギルガメッシュとの決闘 戻り
+EV_FOREE_7800	12	Gilgamesh Duel Phase Two	VS ギルガメッシュ フェーズ2
+EV_FOREE_7810	12	Farewell to Gilgamesh	さらばギルガメッシュ
+EV_FOREE_8010	13	What Awaits Beyond the Labyrinth	迷宮の先で待つもの
+EV_FOREE_8020	13	Red Dragon Phase Two	VSレッドドラゴン フェーズ2
+EV_FOREE_8090	13	Red Dragon Is Defeated	VSレッドドラゴン・勝利
+EV_FOREE_8110	13	Reno and Rude Battle Begins	VSレノ＆ルード・開始
+EV_FOREE_8120	13	The Storm Subsides	嵐がおさまる
+EV_FOREE_8190	13	Reno and Rude Defeated	VSレノ＆ルード・勝利
+EV_FOREE_8210	13	Tseng and Elena Battle Begins	VSツォン＆イリーナ・開始
+EV_FOREE_8220	13	Tseng and Elena Phase Two	VSツォン＆イリーナ フェーズ２
+EV_FOREE_8290	13	Tseng and Elena Defeated	VSツォン＆イリーナ・勝利
+EV_FOREE_8310	13	Sephiroth Unleashes Demons Gate	セフィロス降臨 デモンズゲイト戦へ
+EV_FOREE_8312	13	Return to the Demons Gate Fight	セフィロス降臨 デモンズゲイト戦へ 回想戻り
+EV_FOREE_8320	13	Demons Gate Phase Transition	VSデモンズゲイトフェーズ切り替え
+EV_FOREE_8390	13	Demons Gate Is Defeated	VSデモンズゲイト・勝利
+EV_FOREE_8505	14	Aerith’s Final Moments First Prompt	エアリスの最期 QTE1
+EV_FOREE_8507	14	Aerith’s Final Moments Second Prompt	エアリスの最期 QTE2
+EV_FOREE_8510	14	Aerith’s Final Moments	エアリスの最期
+EV_FOREE_8511	14	Aerith’s Final Moments Part One	エアリスの最期 続き1
+EV_FOREE_8512	14	Aerith’s Final Moments Part Two	エアリスの最期 続き2
+EV_FOREE_8513	14	Aerith’s Final Moments Part Three	エアリスの最期 続き3
+EV_FOREE_8514	14	Aerith’s Final Moments Part Four	エアリスの最期 続き4
+EV_FOREE_8520	14	Jenova Lifeclinger Phase Three	VSジェノバ＝ＬＩＦＥ フェーズ3
+EV_FOREE_8530	14	Jenova Lifeclinger Phase Four	VSジェノバ＝ＬＩＦＥ フェーズ4
+EV_FOREE_8540	14	Jenova Lifeclinger Phase Five	VSジェノバ＝ＬＩＦＥ フェーズ5
+EV_FOREE_8590	14	Jenova Lifeclinger Is Defeated	ジェノバ＝ＬＩＦＥを撃破
+EV_FOREE_8610	14	A World Gone White	真っ白けの世界
+EV_FOREE_8611	14	The White World Continues	真っ白けの世界 続き
+EV_FOREE_8630	14	Sephiroth Splits the Party	セフィロスによる分断
+EV_FOREE_8640	14	Cloud Climbs the Collapsing Ground	クラウドレイヤー：地面崩壊クライミングへ
+EV_FOREE_8650	14	Barret Faces Sephiroth Reborn	バレットレイヤー：リバース・セフィロスフェーズ１開始
+EV_FOREE_8670	14	Zack Faces Sephiroth Reborn	ザックスレイヤー：リバース・セフィロスフェーズ１開始
+EV_FOREE_8671	14	Zack in the Dark World	ザックスレイヤー：リバース・セフィロスフェーズ１開始（ザックス黒空間
+EV_FOREE_8672	14	Zack in the Church	ザックスレイヤー：リバース・セフィロスフェーズ１開始（ザックス教会
+EV_FOREE_8690	14	Barret’s Sephiroth Reborn Phase Two	バレットレイヤー：リバース・セフィロスフェーズ２開始
+EV_FOREE_8710	14	Cloud’s Final Battle with Sephiroth	クラウドレイヤー：セフィロスとのラストバトル
+EV_FOREE_8790	14	Sephiroth Is Defeated	セフィロスに勝利
+EV_FOREE_8791	14	After Sephiroth’s Defeat	セフィロスに勝利 続き
+EV_FOREE_8990	14	Zack’s World	ザックスのレイヤー
+EV_FOREE_8991	14	Zack’s World Continues	ザックスのレイヤー 続き
+EV_GOLDE_0020	8	Arrival at the Gondola Gate	ゴンドラゲート到着
+EV_GOLDE_0025	8	Palmer and the Turks	パルマーとタークス
+EV_GOLDE_0030	8	Gold Saucer Welcome Dance	ウェルカムダンスショー
+EV_GOLDE_0031	8	Yuffie Transforms During the Show	ウェルカムダンスショー ユフィ変身
+EV_GOLDE_0032	8	Welcome Dance After Yuffie Changes	ウェルカムダンスショー ユフィ変身後
+EV_GOLDE_0040	8	3D Brawler Victory	３Ｄバトラー後・勝利
+EV_GOLDE_0050	8	3D Brawler Defeat	３Ｄバトラー後・敗北
+EV_GOLDE_0060	8	After the 3D Brawler Match	３Ｄバトラー後・共通
+EV_GOLDE_0200	8	Black Robe at the Entrance	エントランスの黒マント
+EV_GOLDE_0250	8	Outside the Haunted Hotel	ゴーストホテル前
+EV_GOLDE_0270	8	Haunted Hotel Lobby	ゴーストホテル・ロビー
+EV_GOLDE_0280	8	Ringing for Hotel Reception	フロントを呼ぶと
+EV_GOLDE_0300	8	Cait Sith Reads the Future	ケット・シーの占い
+EV_GOLDE_0330	8	Palmer’s Room Is Missing	パルマーの部屋がない
+EV_GOLDE_0370	8	The Tonberry Room	トンベリルーム
+EV_GOLDE_0410	8	A Familiar Voice	懐かしい声
+EV_GOLDE_0500	8	Cloud Wakes Up	目覚めるクラウド
+EV_GOLDE_0550	8	A Suspicious Man	不審な男
+EV_GOLDE_0600	8	Gold Saucer Arcade Visit	ゲームセンター・共通
+EV_GOLDE_0690	8	Visiting Chocobo Square	チョコボレース・共通
+EV_GOLDE_0790	8	Shooting Coaster Visit	シューティングコースター・共通
+EV_GOLDE_0950	8	Hallway Photograph with Aerith	廊下の写真・エアリス
+EV_GOLDE_0960	8	Hallway Photograph with Tifa	廊下の写真・ティファ
+EV_GOLDE_0970	8	Hallway Photograph with Yuffie	廊下の写真・ユフィ
+EV_GOLDE_0975	8	Cloud’s Solo Hallway Photograph	廊下の写真・クラウド単独
+EV_GOLDE_0977	8	Return from Cloud’s Photo Flashback	廊下の写真・クラウド単独 回想戻り
+EV_GOLDE_0980	8	Gold Saucer Show Stage	ショーステージ・共通
+EV_GOLDE_1200	8	Outside Musclehead Colosseum	コロシアム前では
+EV_GOLDE_1210	8	At the Skywheel Platform	空中ゴンドラ乗り場・共通
+EV_GOLDE_1220	8	Skywheel Platform with Aerith	空中ゴンドラ乗り場・エアリス
+EV_GOLDE_1230	8	Skywheel Platform with Tifa	空中ゴンドラ乗り場・ティファ
+EV_GOLDE_1240	8	Skywheel Platform with Yuffie	空中ゴンドラ乗り場・ユフィ
+EV_GOLDE_1245	8	Cloud’s Solo Skywheel Ride	空中ゴンドラ・クラウド単独
+EV_GOLDE_1290	8	Musclehead Colosseum Crime Scene	コロシアム前・犯行現場
+EV_GOLDE_1415	8	Before the Elevator Ride	エレベータの中で 開始前
+EV_GOLDE_1420	8	Inside the Elevator	エレベータの中で
+EV_GOLDE_1900	8	Putting On G Bike Goggles	GバイクVR・ゴーグル装着
+EV_GOLDE_2020	8	Entering Corel Prison	コレルプリズンに入ると
+EV_GOLDE_2030	8	Cloud’s Group Is Kidnapped	拉致されるクラウドたち
+EV_GOLDE_2040	8	Inside Gus’s Mansion	ロンリー・ゲスの屋敷
+EV_GOLDE_2060	8	Corel Prison Chocobo Stable	監獄のチョコボ小屋
+EV_GOLDE_3020	8	Visiting the Racers’ Lounge	レーサー控室に行くと
+EV_GOLDE_3090	8	First Chocobo Race Entry	チョコボレース参加・初回
+EV_GOLDE_3096	8	First Race Return One	チョコボレース参加・初回 戻り①
+EV_GOLDE_3098	8	First Race Return Two	チョコボレース参加・初回 戻り②
+EV_GOLDE_3560	8	Chocobo Race Victory Lap	チョコボレース・優勝 ウイニングランまで
+EV_GOLDE_3561	8	Chocobo Race Monitor Room	チョコボレース・優勝 モニタールーム
+EV_GOLDE_3565	8	Chocobo Race Victory at Gus’s	チョコボレース・優勝 ゲス屋敷から
+EV_GOLDE_3610	8	The Sandstorm Hits	砂嵐
+EV_GOLDE_3620	8	After the Sandstorm	砂嵐のあと
+EV_GOLDE_3630	8	Corel Village Burns	炎上するコレル村
+EV_GOLDE_3640	8	Return from the Flashback	回想戻り
+EV_GOLDE_3650	8	Dyne’s Detention Shack	ダインが捕らわれている小屋
+EV_GOLDE_3680	8	Heading Toward Barret	バレットの元へ
+EV_GOLDE_3710	8	Buggy Pursuit Result	バギーミニゲームの結果
+EV_GOLDE_3711	8	Buggy Pursuit Good Result	バギーミニゲームの結果 GOOD
+EV_GOLDE_3712	8	Buggy Pursuit Normal Result	バギーミニゲームの結果 NORMAL
+EV_GOLDE_3713	8	Buggy Pursuit Bad Result	バギーミニゲームの結果 BAD
+EV_GOLDE_3720	8	The Buggy Flips	宙返り
+EV_GOLDE_3730	8	Barret Talks to Himself	バレットの独り言
+EV_GOLDE_4140	11	Tiny Bronco Crash Landing	ドーンと不時着
+EV_GOLDE_4150	12	The Sea Voyage Begins	船旅の始まり
+EV_GOLDE_4190	12	Returning to Costa del Sol	コスタデルソルにつくと
+EV_GOLDE_4620	12	Dio After the Beating	ボコボコのディオ
+EV_GOLDE_4640	12	Two Accept the Challenge	引き受けるふたり
+EV_GOLDE_4648	12	Cloud Heads to His Room	クラウド部屋へ行く
+EV_GOLDE_4650	12	A Strange Dream	不思議な夢
+EV_GOLDE_4651	12	A Strange Dream Flashback	不思議な夢 回想
+EV_GOLDE_4652	12	Return from the Strange Dream	不思議な夢 回想戻り
+EV_GOLDE_4700	12	A Knock Wakes Cloud	ノックで目覚める
+EV_GOLDE_4820	12	Boarding the Skywheel with Aerith	ゴンドラに乗る・エアリス
+EV_GOLDE_4825	12	Boarding the Skywheel with Tifa	ゴンドラに乗る・ティファ
+EV_GOLDE_4830	12	Boarding the Skywheel with Yuffie	ゴンドラに乗る・ユフィ
+EV_GOLDE_4835	12	Boarding the Skywheel with Barret	ゴンドラに乗る・バレット
+EV_GOLDE_4840	12	Boarding the Skywheel with Red XIII	ゴンドラに乗る・レッドⅩⅢ
+EV_GOLDE_4845	12	Boarding the Skywheel with the Group	ゴンドラに乗る・ハズレ組
+EV_GOLDE_4850	12	Aerith’s Skywheel Date	ゴンドラデート・エアリス
+EV_GOLDE_4855	12	Tifa and Aerith Remember	インサート・ティファとエアリスの回想
+EV_GOLDE_4860	12	Aerith’s Skywheel Date Continues	ゴンドラデート・エアリス続き
+EV_GOLDE_4865	12	Tifa’s Skywheel Date	ゴンドラデート・ティファ
+EV_GOLDE_4870	12	Tifa’s Skywheel Date Continues	ゴンドラデート・ティファ続き
+EV_GOLDE_4875	12	Yuffie’s Skywheel Date	ゴンドラデート・ユフィ
+EV_GOLDE_4880	12	Barret’s Skywheel Date	ゴンドラデート・バレット
+EV_GOLDE_4885	12	Red XIII’s Skywheel Date	ゴンドラデート・レッドⅩⅢ
+EV_GOLDE_4890	12	Group Skywheel Ride	ゴンドラデート・ハズレ組
+EV_GOLDE_4895	12	Aerith’s Date Ends	デートの終わり・エアリス
+EV_GOLDE_4900	12	Tifa’s Date Ends	デートの終わり・ティファ
+EV_GOLDE_4905	12	Yuffie’s Date Ends	デートの終わり・ユフィ
+EV_GOLDE_4910	12	Barret’s Date Ends	デートの終わり・バレット
+EV_GOLDE_4915	12	Red XIII’s Date Ends	デートの終わり・レッドⅩⅢ
+EV_GOLDE_4920	12	Group Skywheel Ride Ends	デートの終わり・ハズレ組
+EV_GOLDE_5000	12	Inside the Shinra Helicopter	神羅ヘリの中
+EV_GOLDE_5001	12	Shinra Helicopter Conversation Continues	神羅ヘリの中 後半
+EV_GOLDE_5290	12	Cait Sith’s Betrayal	ケット・シーの裏切り
+EV_GOLDE_5300	12	Heading to the Ancients’ Temple	古代種の神殿へ向かう
+EV_GOLDE_6050	12	Gold Cup Race Begins	ゴールドカップ・スタート
+EV_GOLDE_6090	12	Gold Cup Victory Lap	ゴールドカップ・ウィニングラン
+EV_GOLDE_6100	12	Gold Cup Clean Sweep	ゴールドカップ・ウィニングラン・完全優勝
+EV_GOLDE_6110	12	Chocobo Sam and Billy	サムとグリングリン
+EV_GOLDE_6112	12	Sam and Billy Return One	サムとグリングリン 戻り1
+EV_GOLDE_6113	12	Sam and Billy Flashback	サムとグリングリン 回想2
+EV_GOLDE_6114	12	Sam and Billy Return Three	サムとグリングリン 戻り3
+EV_GOLDE_7190	12	A New Ultimate Party Animal	新たな究極の遊び人
+EV_GOLDE_7500	12	LOVELESS Opens with Aerith	LOVELESS・開幕・エアリス
+EV_GOLDE_7501	12	LOVELESS Opens with Tifa	LOVELESS・開幕・ティファ
+EV_GOLDE_7502	12	LOVELESS Opens with Yuffie	LOVELESS・開幕・ユフィ
+EV_GOLDE_7503	12	LOVELESS Opens with Barret	LOVELESS・開幕・バレット
+EV_GOLDE_7504	12	LOVELESS Opens with Red XIII	LOVELESS・開幕・レッドXIII
+EV_GOLDE_7505	12	LOVELESS Opens with the Group	LOVELESS・開幕・ハズレ組
+EV_GOLDE_7510	12	The LOVELESS Prologue	LOVELESS・プロローグ
+EV_GOLDE_7520	12	The LOVELESS Interlude	LOVELESS幕間
+EV_GOLDE_7530	12	On the LOVELESS Stage	LOVELESS・ステージ
+EV_GOLDE_7540	12	LOVELESS Battle Tutorial	LOVELESS光の弾とバトル・チュートリアル
+EV_GOLDE_7545	12	LOVELESS Battle Tutorial Prompt	LOVELESS光の弾とバトル・チュートリアル QTE分割
+EV_GOLDE_7550	12	LOVELESS Prison Break	LOVELESS鉄格子からの脱出
+EV_GOLDE_7560	12	LOVELESS Varvados Battle	LOVELESSヴァルヴァドス戦
+EV_GOLDE_7565	12	LOVELESS Varvados Battle Prompt	LOVELESSヴァルヴァドス戦 QTE分割
+EV_GOLDE_7570	12	LOVELESS First Battle Results	LOVELESS１戦目の結果
+EV_GOLDE_7575	12	LOVELESS Jester’s Choice	LOVELESS道化師の選択?
+EV_GOLDE_7580	12	LOVELESS Garm Battle	LOVELESSガルム戦
+EV_GOLDE_7585	12	LOVELESS Garm Battle Prompt	LOVELESSガルム戦 QTE分割
+EV_GOLDE_7590	12	LOVELESS Second Battle Results	LOVELESS２戦目の結果
+EV_GOLDE_7595	12	The LOVELESS Kiss	LOVELESS口づけ
+EV_GOLDE_7600	12	LOVELESS Final Battle	LOVELESS最後の戦い
+EV_GOLDE_7610	12	After the LOVELESS Battle	LOVELESS戦闘のあとで
+EV_GOLDE_7620	12	LOVELESS Lovers Part Ways	LOVELESS二人の別れ
+EV_GOLDE_7630	12	LOVELESS Flower Keeper	LOVELESSフラワー・キーパー
+EV_GOLDE_7640	12	LOVELESS Curtain Call	LOVELESSカーテンコール
+EV_GOLDE_8010	8	Dyne Confronts Barret	もう一人の片腕が銃の男 VSダイン
+EV_GOLDE_8020	8	Dyne Battle Phase Two	VSダイン フェーズ2
+EV_GOLDE_8030	8	Dyne Battle Phase Three	VSダイン フェーズ3
+EV_GOLDE_8090	8	The End of Dyne	狂気の果てに VSダイン終了
+EV_GOLDE_8091	8	Dyne’s First Flashback	狂気の果てに VSダイン終了 回想1
+EV_GOLDE_8092	8	Return from Dyne’s First Flashback	狂気の果てに VSダイン終了 回想戻り1
+EV_GOLDE_8093	8	Dyne’s Second Flashback	狂気の果てに VSダイン終了 回想2
+EV_GOLDE_8094	8	Return from Dyne’s Second Flashback	狂気の果てに VSダイン終了 回想戻り2
+EV_GOLDE_8110	8	Palmer’s Riot Control Mech	暴徒鎮圧メカ登場
+EV_GOLDE_8120	8	Palmer Mech Phase Transition	VSパルマー暴徒鎮圧メカ フェーズ切り替え
+EV_GOLDE_8190	8	Escaping Corel Prison	コレルプリズンからの逃亡 VS暴徒鎮圧メカ終了
+EV_GOLDE_8300	12	Musclehead Colosseum Special Match Begins	スペシャルマッチの開幕
+EV_GOLDE_8400	12	Musclehead Colosseum Round Two	ラウンドツー・開始
+EV_GOLDE_8500	12	Musclehead Colosseum Round Three	ラウンドスリー・開始
+EV_GOLDE_8600	12	Musclehead Colosseum Round Three Victory	ラウンドスリー・勝利
+EV_GOLDE_8610	12	Musclehead Colosseum Corneo Fight	VSコルネオ＆アプス戦フェーズ切り替え
+EV_GOLDE_8690	12	Victory over Corneo and Abzu	コルネオ戦・勝利
+EV_GOLDE_8700	12	Awarding the Keystone	キーストーン授与
+EV_GOLDE_8705	12	Battle Square Turks Fight Begins	タークス戦・開始
+EV_GOLDE_8710	12	Rude and Elena Phase Transition	VS闘技場 ルード・イリーナ戦フェーズ切り替え
+EV_GOLDE_8800	12	Rufus Enters the Arena	ルーファウス入場
+EV_GOLDE_8810	12	Rufus Fight Phase Two	VS ルーファウス戦フェーズ2
+EV_GOLDE_8890	12	Battle Square Turks Defeated	タークス戦・勝利
+EV_GONGE_0010	8	A Kitten’s Mischief	子猫のイタズラ
+EV_GONGE_0020	8	Glenn Returns	グレン再訪
+EV_GONGE_0030	9	The Buggy Ride Begins	ドライブ開始
+EV_GONGE_0060	9	Heading Down South	いざ南へ
+EV_GONGE_1010	9	Leaving the Buggy	バギー下車
+EV_GONGE_1050	9	Cissnei Leads the Gongaga Guard	ゴンガガ青年団長シスネ
+EV_GONGE_1090	9	The Gongaga Memorial	慰霊塔について
+EV_GONGE_1210	9	Visiting Zack’s Parents	ザックス家訪問
+EV_GONGE_1240	9	A Moment with Aerith	好感度イベント：エアリス
+EV_GONGE_1310	9	Voice of a Weapon	ウェポンの声
+EV_GONGE_1320	9	Hearing the Call	呼び声
+EV_GONGE_2020	9	Entering Gongaga Mako Reactor	ゴンガガ魔晄炉①
+EV_GONGE_2030	9	Scarlet Deploys	スカーレット出動
+EV_GONGE_2070	9	Scarlet Makes Her Entrance	スカーレット登場
+EV_GONGE_3010	9	Tifa Senses Trouble	異変に気付くティファ
+EV_GONGE_3020	9	A Hurried Departure	慌ただしい出発
+EV_GONGE_3080	9	Cloud Loses Control	クラウドの暴走
+EV_GONGE_3090	9	A Weapon Swallows Tifa	取り込まれるティファ
+EV_GONGE_3140	9	Two Weapons Emerge	二体のウェポン
+EV_GONGE_3200	9	Sephiroth Appears to Tifa	セフィロス登場
+EV_GONGE_3201	9	Sephiroth in White Space	セフィロス登場 白空間
+EV_GONGE_3202	9	Return from Sephiroth’s Appearance	セフィロス登場 戻り
+EV_GONGE_3210	9	Meanwhile Above the Reactor	その頃地上では
+EV_GONGE_3220	9	Tifa Is Rescued	ティファ救出
+EV_GONGE_4010	9	Tifa Wakes Up	目覚めるティファ
+EV_GONGE_4020	9	What Tifa Saw	ティファの見たもの
+EV_GONGE_4080	9	Meeting Bronco Airlines	ブロンコ航空
+EV_GONGE_4100	9	The Tiny Bronco Lifts Off	離陸
+EV_GONGE_4110	9	Roche Makes His Decision	ローチェの決意
+EV_GONGE_5000		Activating the Turks VR Simulator	タークス訓練用ミッション VR装置起動
+EV_GONGE_6010	9	The Sealed Queen	封印されし女王
+EV_GONGE_8010	9	Gelnika Bioweapon Appears	ゲルニカの生体兵器ボス
+EV_GONGE_8020	9	Gelnika Bioweapon Phase Transition	VS生体兵器ボス フェーズ切り替え
+EV_GONGE_8090	9	The Wave Cannon Fires	波動砲
+EV_GONGE_8110	9	The Groups Reunite	合流
+EV_GONGE_8120	9	Crimson Mare Mk II Transition	VSクリムゾン・メア改 フェーズ切り替え
+EV_GONGE_8190	9	Scarlet Withdraws	スカーレット退場
+EV_GRASE_0010	1	The Long Flashback Ends	長い回想の終わり
+EV_GRASE_0020	1	Conversation in Tifa’s Room	女性部屋での会話
+EV_GRASE_0022	1	Return from the Room Flashback	女性部屋での会話回想戻り
+EV_GRASE_0030	1	Tifa Calls for Cloud	ティファの呼び出
+EV_GRASE_0060	1	Around the Inn Corner	廊下の曲がり角
+EV_GRASE_0090	1	Talk on the Balcony	バルコニーでの会話
+EV_GRASE_0100	1	Outside the Women’s Room	女子部屋の前で
+EV_GRASE_0110	1	Cloud and the Others’ Room	クラウドたちの部屋
+EV_GRASE_1000	2	Morning in Kalm	カームの朝
+EV_GRASE_1035	2	Red XIII Says Hello	レッドⅩⅢの挨拶
+EV_GRASE_1180	2	At the Tower Entrance	塔の入り口
+EV_GRASE_1230	2	Looking Toward Midgar	ミッドガルの方角
+EV_GRASE_1240	2	The Shinra Airship	神羅の飛空艇
+EV_GRASE_1270	2	Shinra Locks Down Kalm	封鎖されるカーム
+EV_GRASE_1350	2	Meeting in the Inn Lobby	宿のロビーで
+EV_GRASE_1380	2	The Party Reunites	仲間と合流
+EV_GRASE_1420	2	The Grasslands Open Up	広がる世界
+EV_GRASE_1580	2	Billy Repairs the Truck	トラックを整備するグリン①
+EV_GRASE_1620	2	Ruins of the Ferry Landing	渡し船待合所跡
+EV_GRASE_1660	2	Reuniting with Billy	グリンとの再会
+EV_GRASE_1710	2	Trouble Renting a Chocobo	チョコボがレンタルできない？
+EV_GRASE_2030	2	Catching a Chocobo	チョコボゲット
+EV_GRASE_2050	2	Saddling Up the Chocobo	チョコボ搭乗準備
+EV_GRASE_2080	2	Meeting Chadley Again	チャドリーと再会
+EV_GRASE_2140	2	Activating the Remnawave Tower	通信塔、起動
+EV_GRASE_2250	2	A Vision of Sephiroth	セフィロスの幻影
+EV_GRASE_2280	2	Down in the Swamp	沼の中で
+EV_GRASE_2290	2	Entering the Mythril Mine	ミスリルマインへ
+EV_GRASE_3000	3	At the Mythril Mine Entrance	ミスリルマイン入口
+EV_GRASE_3030	3	Saving a Black Robe	黒マントを救うぜ
+EV_GRASE_3080	3	Overlooking the Mine Clearing	広場を見渡して
+EV_GRASE_3130	3	Falling into the Mine Depths	最深部に落ちて
+EV_GRASE_3200	3	Spotting Cloud’s Group	クラウドパーティを発見
+EV_GRASE_3250	3	Dropping the Minecart	手押し車を落とす
+EV_GRASE_3300	3	Everyone Meets Up	みんな合流
+EV_GRASE_3320	3	The Reunion Continues	みんな合流・２
+EV_GRASE_8010	2	Midgardsormr Emerges	ミドガルズオルム登場
+EV_GRASE_8020	2	Midgardsormr Phase Two	ミドガルズオルムフェーズ切り替え1
+EV_GRASE_8030	2	Midgardsormr Phase Three	ミドガルズオルムフェーズ切り替え2
+EV_GRASE_8090	2	Midgardsormr Is Defeated	ミドガルズオルム勝利
+EV_GRASE_8110	3	Before the Turks Battle	VSタークス戦前
+EV_GRASE_8120	3	Turks Fight Phase Transition	VSタークス戦フェーズ切り替え
+EV_GRASE_8190	3	After the Turks Battle	VSタークス戦後
+EV_GRASE_8210	3	Mythril Golem Battle Begins	VSミスリルゴーレム戦前
+EV_GRASE_8220	3	Mythril Golem Phase Transition	VSミスリルゴーレム戦フェーズ切り替え
+EV_GRASE_8290	3	Mythril Golem Battle Ends	VSミスリルゴーレム戦後
+EV_JUNOE_0010	4	Black Robe and the Condor	黒マントとコンドル
+EV_JUNOE_0050	4	Entering Under Junon	村の入口
+EV_JUNOE_0170	4	Resuscitating Yuffie	ユフィ心肺蘇生
+EV_JUNOE_0190	4	Yuffie Walks Away	去っていくユフィ
+EV_JUNOE_0290	4	Voices from Aerith’s Room	エアリスの部屋から聞こえる会話
+EV_JUNOE_0330	4	Inside Tifa’s Room	ティファの部屋
+EV_JUNOE_0380	4	Inside Cloud’s Room	クラウドの部屋
+EV_JUNOE_0390	4	Yuffie Makes a Request	ユフィの依頼
+EV_JUNOE_0410	4	Meeting Roche Again	ローチェとの再会
+EV_JUNOE_0440	4	Priscilla and Mr Dolphin	プリシラとイルカ
+EV_JUNOE_0470	4	Mr Dolphin Clears the Jump	イルカジャンプ成功
+EV_JUNOE_0490	4	Saying Goodbye to Priscilla	プリシラと別れ
+EV_JUNOE_0500	4	The Underwater Mako Reactor	海底魔晄炉
+EV_JUNOE_2030	4	Junon’s Giant Cannon	ジュノンの大砲
+EV_JUNOE_2070	4	The President’s Tower Office	中央塔の社長室
+EV_JUNOE_2071		Glenn’s Death Flashback	グレン殺害フラッシュバック
+EV_JUNOE_2072	4	Conversation After the Flashback	フラッシュバック後の会話つづき
+EV_JUNOE_2100	4	Cloud’s Secret Plan	クラウドの秘策
+EV_JUNOE_2150	4	Disguised as Shinra Infantry	神羅兵に変装する
+EV_JUNOE_2180	4	Cloud Changes into Uniform	クラウドも着替える
+EV_JUNOE_2210	4	The Adjutant Stops Cloud	副官に呼び止められる
+EV_JUNOE_2224	4	Parade Tutorial Dressing Room Branch	パレードチュートリアルゲーム1（ひかえ室 分岐）
+EV_JUNOE_2225	4	Parade Tutorial Dressing Room	パレードチュートリアルゲーム1（ひかえ室）
+EV_JUNOE_2240	4	Parade Practice Success	パレードゲーム・成功
+EV_JUNOE_2280	4	Stepping into Upper Junon	アルジュノンに出ると
+EV_JUNOE_2330	4	The Bald Bar	スキンヘッドの聖地
+EV_JUNOE_2420	4	All Parade Troops Recruited	兵士回収・達成
+EV_JUNOE_2440	4	First Talk with Barret	バレットに話しかけると・初回
+EV_JUNOE_2515	4	Parade Tutorial Central Passage	パレードチュートリアルゲーム2（中央通路前）
+EV_JUNOE_2530	4	Junon’s Cannon Before the Parade	ジュノンの大砲
+EV_JUNOE_2551	4	Junon Parade Begins	パレードゲーム・開始
+EV_JUNOE_2552	4	Ifrit Formation Parade Routine	パレードゲーム QTE1（イフリートフォーム）
+EV_JUNOE_2553	4	Shiva Formation Parade Routine	パレードゲーム QTE2（シヴァフォーム）
+EV_JUNOE_2554	4	Ramuh Formation Parade Routine	パレードゲーム QTE3（ラムウフォーム）
+EV_JUNOE_2555	4	Bahamut Formation Parade Routine	パレードゲーム QTE4（バハムートフォーム）
+EV_JUNOE_2556	4	First Parade Routine Results	パレードゲーム・ステップ１の結果
+EV_JUNOE_2557	4	Second Parade Routine Results	パレードゲーム・ステップ２の結果
+EV_JUNOE_2558	4	Third Parade Routine Results	パレードゲーム・ステップ３の結果
+EV_JUNOE_2560	4	Tseng Watches the Parade	監視するツォン
+EV_JUNOE_2570	4	Seventh Infantry Wins Overall	総合部門優勝チーム発表・勝利
+EV_JUNOE_2580	4	Overall Parade Winners Announced	総合部門優勝チーム発表・敗北
+EV_JUNOE_2590	4	President’s Award Announcement	社長賞発表
+EV_JUNOE_2600	4	First Conversation with Rufus	ルーファウスとの会話①
+EV_JUNOE_2610	4	Barret and Red XIII	バレットとレッドXIII①
+EV_JUNOE_2620	4	Second Conversation with Rufus	ルーファウスとの会話②
+EV_JUNOE_2630	4	Yuffie the Assassin Arrives	暗殺者ユフィ①
+EV_JUNOE_2640	4	Third Conversation with Rufus	ルーファウスとの会話③
+EV_JUNOE_2660	4	Final Conversation with Rufus	ルーファウスとの会話④
+EV_JUNOE_2680	4	Barret and Red XIII Continue	バレットとレッドXIII③
+EV_JUNOE_2690			
+EV_JUNOE_2700	4	Yuffie’s Assassination Attempt	暗殺者ユフィ③
+EV_JUNOE_2703	4	Return to Yuffie’s Attempt	暗殺者ユフィ③ 戻り
+EV_JUNOE_2705	4	Yuffie Closes In	暗殺者ユフィ④
+EV_JUNOE_2710	4	Attempt on Rufus’s Life	ルーファウス暗殺
+EV_JUNOE_2730	4	Heading for the Harbor	港へ向かう
+EV_JUNOE_2870	4	Farewell to Midgar Infantry	ミッドガル兵との別れ
+EV_JUNOE_2880	4	At Junon Harbor	ジュノンの港
+EV_JUNOE_2890	4	Shinra Eight Sets Sail	第八神羅丸・出港
+EV_JUNOE_4010	5	Smooth Sailing on Shinra Eight	順調な船出
+EV_JUNOE_4011	5	Smooth Sailing Continues	順調な船出 後半
+EV_JUNOE_4015	5	Queen’s Blood Tournament Opens	カード大会開催
+EV_JUNOE_4500	5	Disguised Red XIII Enters	カード大会終了：変装レッドXIII登場
+EV_JUNOE_4600	5	Emergency Ship Broadcast	緊急放送
+EV_JUNOE_4601	5	Emergency Broadcast Continues	緊急放送 本編
+EV_JUNOE_4680	5	Monsters Crash the Party	モンスター乱入
+EV_JUNOE_4690	5	The Attack Begins	来襲
+EV_JUNOE_4700	5	Intruders Aboard the Ship	侵入
+EV_JUNOE_4760	5	A Black Robe Is Attacked	襲われる黒マント
+EV_JUNOE_4770	5	An Ominous Feeling	嫌な予感
+EV_JUNOE_4780	5	Hojo Receives the Report	報告を受ける宝条
+EV_JUNOE_8010	4	Small Boat Under Attack	襲われる小舟
+EV_JUNOE_8020	4	Bottomswell Phase Transition	ボトムスウェル戦フェーズ切り替え
+EV_JUNOE_8090	4	Bottomswell Is Defeated	ボトムスウェルに勝利
+EV_JUNOE_8110	4	Roche Makes His Entrance	ローチェ登場
+EV_JUNOE_8120	4	Roche Battle Phase Two	VSローチェフェーズ２
+EV_JUNOE_8190	4	Roche Is Defeated	ローチェに勝利
+EV_JUNOE_8210	5	Jenova Emergent Appears	黒マントの最期 VSジェノバBirth
+EV_JUNOE_8220	5	Jenova Emergent Phase Two	VSジェノバBirth フェーズ２
+EV_JUNOE_8230	5	Jenova Emergent Phase Three	VSジェノバBirth フェーズ３
+EV_JUNOE_8290	5	Jenova Emergent Is Defeated	消滅する異形 VSジェノバBirth終了
+EV_JUNOE_8291	5	After Jenova’s Defeat	消滅する異形 後半
+EV_JUNOE_9000		Parade Routine Test	パレードゲーム用のテストデータ
+EV_JUNOE_9005		First Parade Score Test	パレードゲーム用のテストデータ 評価1
+EV_JUNOE_9010		Second Parade Routine Test	パレードゲーム用のテストデータ2
+EV_JUNOE_9015		Second Parade Score Test	パレードゲーム用のテストデータ 評価2
+EV_JUNOE_9020		Third Parade Routine Test	パレードゲーム用のテストデータ3
+EV_JUNOE_9025		Third Parade Score Test	パレードゲーム用のテストデータ 評価3
+EV_JUNOE_9030		Fourth Parade Routine Test	パレードゲーム用のテストデータ4
+EV_JUNOE_9100		First Parade Tutorial Test	パレードゲームチュートリアル用のテストデータ1
+EV_JUNOE_9110		Second Parade Tutorial Test	パレードゲームチュートリアル用のテストデータ2
+EV_JUNOE_9900		E3 Trailer Test	E3PV用のテストデータ
+EV_MIDGR_0020		Destruction on the Midgar Highway	ハイウェイの惨状
+EV_MIDGR_0024		Zack Rushes to the Highway	焦るザックス
+EV_MIDGR_0025		Zack at the Highway Wreck	ハイウェイの惨状 ザックス1
+EV_MIDGR_0027		Zack Continues Through the Wreck	ハイウェイの惨状 ザックス2
+EV_MIDGR_0029		Zack’s Return Continues	ザックスの帰還つづき4
+EV_MIDGR_0030		Outside the Midgar Wall	外壁から外へ
+EV_MIDGR_0048		Battle at the Crash Site	墜落現場のバトルインサート
+EV_MIDGR_0050		An Unexpected Reunion	思いもよらぬ再会
+EV_MIDGR_1010		Zack Has a Visitor	ザックスへの訪問者
+EV_MIDGR_1020		Meeting Elmyra for the First Time	初めまして、エルミナ
+EV_MIDGR_1030		Bringing Them Back Home	連れて帰る
+EV_MIDGR_1040		The World Is Ending	世界が終わる
+EV_MIDGR_2030		Elmyra’s Living Room One	リビング①
+EV_MIDGR_2040		Wanted Posters on the Street	街角の手配写真
+EV_MIDGR_2050		Elmyra’s Living Room Two	リビング②
+EV_MIDGR_3010		The Wanted Man	指名手配の男
+EV_MIDGR_3040		Finding Biggs	ビッグス発見
+EV_MIDGR_4010		Biggs and Zack Meet	ビッグスとザックス
+EV_MIDGR_4020		Biggs Should Be Dead	死んだはずのビッグス
+EV_MIDGR_4030		Biggs Is Still Alive	生きているビッグス
+EV_MIDGR_4050		Zack Is Still Alive	生きているザックス
+EV_MIDGR_4070		A Notice on the Wall	貼り紙
+EV_MIDGR_4120		The Group Gathers	集いし者たち
+EV_MIDGR_4130		Inside Elmyra’s Kitchen	エルミナの台所
+EV_MIDGR_4140		People of Sector Five	伍番街の人々
+EV_MIDGR_4150		Zack Asks for a Hug	抱きしめようぜ
+EV_MIDGR_4160		Returning to Elmyra’s House	ただいま
+EV_MIDGR_5010		Heading to Aerith’s Room	エアリスの部屋へ向かう
+EV_MIDGR_5020		Marlene Reveals Her Secret	マリンの秘密
+EV_MIDGR_5025		Marlene’s Secret Continues	マリンの秘密・続き
+EV_MIDGR_5030		A Flower Comes Back to Life	息を吹き返す花
+EV_MIDGR_5035		The Revived Flower Continues	息を吹き返す花・続き
+EV_MIDGR_5060		Finding Biggs’s Note	ビッグスのメモ
+EV_MIDGR_6010	14	The Turks’ Helicopter	タークスのヘリ
+EV_MIDGR_6030	14	Zack Faces a Choice	ザックスの選択
+EV_MIDGR_6040	14	Marlene Talks with Zack	マリンとザックス
+EV_MIDGR_6050	14	A Crossroads of Fate	運命の分岐路
+EV_MIDGR_6060	14	Cloud Wakes Up	めざめるクラウド
+EV_MIDGR_6062	14	Return to Cloud’s Awakening	めざめるクラウド 戻り
+EV_MIDGR_6070	14	Looking at the Sky	空の様子
+EV_MIDGR_6080	14	Aerith’s Last Date	最後のデート
+EV_MIDGR_6085	14	The Last Date Continues	最後のデート 分割
+EV_MIDGR_6090	14	The Candy Shop Owner	駄菓子屋のおばば
+EV_MIDGR_6095	14	The Candy Shop Visit Continues	駄菓子屋のおばば 分割
+EV_MIDGR_6100	14	Zack Welcomes a Customer	いらっしゃいませのザックス
+EV_MIDGR_6110	14	Signs of Sephiroth	セフィロスの予兆
+EV_MIDGR_6120	14	Cloud and Aerith’s Photo	ふたりの記念写真
+EV_MIDGR_6130	14	Zack Says Goodbye	さよならのザックス
+EV_MIDGR_6140	14	The Couple Who Weren’t Chosen	選ばれなかったカップル
+EV_MIDGR_6150	14	Zack Hesitates	迷ってるザックス
+EV_MIDGR_6160	14	Zack Heads Out	いってきますのザックス
+EV_MIDGR_6170	14	A Place of Memories	思い出の場所
+EV_MIDGR_6171	14	Memories in White Space One	思い出の場所 白背景1
+EV_MIDGR_6173	14	Memories in White Space Two	思い出の場所 白背景2
+EV_NIBLE_0110	1	The Long Flashback Begins	長い回想の始まり
+EV_NIBLE_0120	1	Riding in the Shinra Truck	神羅トラックの荷台
+EV_NIBLE_0130	1	Sephiroth Is in Another League	セフィロスは別格
+EV_NIBLE_0135	1	After Sephiroth’s First Battle	セフィロスは別格バトル後
+EV_NIBLE_0140	1	At the Kalm Inn	カームの宿で
+EV_NIBLE_0150	1	Arriving in Nibelheim	ニブルヘイム到着
+EV_NIBLE_0230	1	Cloud Talks with His Mother	母親との会話
+EV_NIBLE_0320	1	Climbing the Water Tower	給水塔にのぼると
+EV_NIBLE_0350	1	An Encounter with Zangan	ザンガンとの邂逅
+EV_NIBLE_0380	1	Sephiroth in the Hallway	廊下にいるセフィロス
+EV_NIBLE_0385	1	The Next Morning in Kalm	カームの宿で翌朝につなぐ
+EV_NIBLE_0390	1	Leaving the Village at Dawn	翌朝、村の出口にて
+EV_NIBLE_0400	1	Looking Over Mount Nibel	ニブル山全貌
+EV_NIBLE_0420	1	Encountering Mountain Monsters	モンスターと遭遇
+EV_NIBLE_0430	1	Leave the Battle to Sephiroth	バトルはまかせる
+EV_NIBLE_0440	1	Mako Bursts from the Ground	魔晄が噴出する
+EV_NIBLE_0460	1	Shinra Trooper Shields Tifa	ティファをかばう神羅兵
+EV_NIBLE_0600	1	Rain on Mount Nibel	雨が降り出す
+EV_NIBLE_0610	1	Falling from the Suspension Bridge	吊橋から落ちる
+EV_NIBLE_0620	1	The Canyon River	峡谷の川
+EV_NIBLE_0630	1	On the Canyon Riverbank	峡谷の河原
+EV_NIBLE_0650	1	A Natural Materia Spring	天然マテリアの泉
+EV_NIBLE_0690	1	First Flashback Interlude	インタールード①
+EV_NIBLE_0710	1	Outside the Nibel Mako Reactor	ニブルヘイム魔晄炉前
+EV_NIBLE_0770	1	The Broken Reactor Door	壊れた扉
+EV_NIBLE_0775	1	Entering the Pod Room	ポッドルームに入る
+EV_NIBLE_0780	1	Reading the Word Jenova	ジェノバの文字
+EV_NIBLE_0800	1	Inside the Reactor Pod	ポッドの中にあるもの
+EV_NIBLE_0810	1	Second Flashback Interlude	インタールード②
+EV_NIBLE_0815	1	Searching for Sephiroth at the Inn	宿屋でセフィロスを探す
+EV_NIBLE_0890	1	Sephiroth in the Underground Lab	地下研究所のセフィロス
+EV_NIBLE_0900	1	Cloud Ponders What Happened	クラウド悩む
+EV_NIBLE_0910	1	Sephiroth Descends into Madness	狂気に染まるセフィロス
+EV_NIBLE_0912	1	Sephiroth Flashback Return One	狂気に染まるセフィロス回想戻り1
+EV_NIBLE_0914	1	Sephiroth Flashback Return Two	狂気に染まるセフィロス回想戻り2
+EV_NIBLE_0915	1	Kalm Inn Before Nibelheim Burns	カームの宿で炎上する村につなぐ
+EV_NIBLE_0916	1	Leaving Shinra Manor	神羅屋敷出口
+EV_NIBLE_0920			
+EV_NIBLE_0930	1	The Village Gate Collapses	崩れ落ちる門
+EV_NIBLE_0940	1	The Water Tower Falls	崩落する給水塔
+EV_NIBLE_0950	1	At Cloud’s Burning Home	クラウドの家
+EV_NIBLE_0952	1	Return from Cloud’s Home	クラウドの家回想戻り
+EV_NIBLE_0960	1	Sephiroth Walks Through Fire	火の中のセフィロス
+EV_NIBLE_0970	1	Returning to Nibel Mako Reactor	ニブルヘイム魔晄炉の前
+EV_NIBLE_0980	1	Tifa Grabs the Masamune	刀を握るティファ
+EV_NIBLE_0990	1	Sephiroth Strikes Tifa	斬られるティファ
+EV_NIBLE_1000	1	Inside Jenova’s Chamber	ジェノバルーム
+EV_NIBLE_2030	11	Hearing a Voice	呼び声
+EV_NIBLE_2031	11	The Voice Flashback	呼び声 回想
+EV_NIBLE_2032	11	Return from the Voice Flashback	呼び声 回想戻り
+EV_NIBLE_2050	11	Nibelheim Before the Fire	在りし日のニブルヘイム
+EV_NIBLE_2052	11	Return from Old Nibelheim	在りし日のニブルヘイム 回想戻り
+EV_NIBLE_2060	11	Seeing the Village Today	村の様子
+EV_NIBLE_2080	11	A Moment with Aerith	エアリス好感度イベント
+EV_NIBLE_2082	11	Return from Aerith’s Flashback	エアリス好感度イベント 回想戻り
+EV_NIBLE_2210	11	Zack’s Room Five Years Earlier	5年前ザックスが使った部屋
+EV_NIBLE_2300	11	Signs of an Impending War	戦争の気配
+EV_NIBLE_2330	11	Memories Resurface	蘇る記憶
+EV_NIBLE_2350	11	The Materia Spring	マテリアの泉
+EV_NIBLE_2380	11	Traces of a Fight	戦闘の痕跡
+EV_NIBLE_2420	11	Finding the Purple Chest	ムラサキ発見
+EV_NIBLE_2430	11	Connecting to the Terminal	端末接続
+EV_NIBLE_2530	11	Intrusion Blocked	侵入妨害
+EV_NIBLE_2540	11	Hojo Watches the Intruders	宝条博士の監視
+EV_NIBLE_2690	11	Searching for the Override Key	解除キーを探す
+EV_NIBLE_2740	11	The Nightmare Begins	悪夢の始まり
+EV_NIBLE_2760	11	Finding the Control Terminal	端末発見
+EV_NIBLE_2800	11	S Type Experiment Pod	Ｓ式実験ポッド
+EV_NIBLE_2830	11	The Sleeping Beast	眠れる野獣
+EV_NIBLE_2840	11	Choosing the Next Destination	次の目的地
+EV_NIBLE_2850	11	Sector Five Street Television	伍番街スラム街頭テレビ
+EV_NIBLE_2860	11	Wutai Declares War	ウータイ暫定政府による宣戦布告
+EV_NIBLE_2861	11	Wutai Declaration Battle Footage	ウータイ暫定政府による宣戦布告 戦闘シーン
+EV_NIBLE_2862	11	Return from Wutai’s Declaration	ウータイ暫定政府による宣戦布告 戻り
+EV_NIBLE_2870	11	Shinra Responds to Wutai	神羅側の反応
+EV_NIBLE_2880	11	Just Outside Nibelheim	ニブルヘイムを出てすぐ
+EV_NIBLE_2890	11	Cid Stays Unbothered	のんきなシド
+EV_NIBLE_2910	11	Tiny Bronco Departs Nibelheim	タイニーブロンコ、出発
+EV_NIBLE_5000	11	Finding the First Protorelic Fragment	エンシェントマターの欠片を入手①
+EV_NIBLE_5010	11	Hojo Observes His Subjects	宝条博士の観察
+EV_NIBLE_5020	11	Broden Among the Black Robes	黒マントに混じるブロード
+EV_NIBLE_5022	11	Return from Broden’s Flashback	黒マントに混じるブロード 回想戻り
+EV_NIBLE_5030	11	Black Robes Migrate Together	黒マントたちの大移動
+EV_NIBLE_5040	11	Something Is Summoned	呼びだされるもの
+EV_NIBLE_5050	11	Sephiroth Whispers	セフィロスの囁き
+EV_NIBLE_5060		Entering Shinra Manor VR	神羅屋敷VR突入
+EV_NIBLE_8010	1	Materia Keeper Appears	マテリアキーパー出現
+EV_NIBLE_8020	1	Materia Keeper Phase Two	マテリアキーパー戦フェーズ２
+EV_NIBLE_8030	1	Materia Keeper Phase Three	マテリアキーパー戦フェーズ３
+EV_NIBLE_8090	1	Materia Keeper Is Defeated	マテリアキーパーに勝利
+EV_NIBLE_8110	11	Sensing a Monster	モンスターの気配
+EV_NIBLE_8190	11	Examining the Body	死体の様子
+EV_NIBLE_8210	11	Lost Number Appears	ロストナンバー登場
+EV_NIBLE_8220	11	Lost Number Phase Two	VSロストナンバー フェーズ2
+EV_NIBLE_8290	11	Lost Number Disappears	ロストナンバー消滅
+EV_NIBLE_8310	11	Signs of Chaos	カオスの気配
+EV_NIBLE_8320	11	Vincent Battle Phase Two	VSヴィンセント フェーズ2
+EV_NIBLE_8390	11	Vincent the Former Turk	元タークスの男
+EV_NIBLE_8410	11	Roche Appears Again	ローチェ登場
+EV_NIBLE_8420	11	S Type Roche Phase Two	ⅤＳローチェＳ式・フェーズ２
+EV_NIBLE_8490	11	Roche Is Defeated	ローチェ敗北
+EV_NIBLE_8510	11	Yin and Yang Appear	イン＆ヤンの登場
+EV_NIBLE_8590	11	Yin and Yang Defeated	イン＆ヤンを倒すと
+EV_NIBLE_9000			
