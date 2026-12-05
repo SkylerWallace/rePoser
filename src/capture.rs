@@ -20,6 +20,7 @@ pub struct Capture {
     pub folder: PathBuf,
     pub portrait: bool,
     pub transparent: bool,
+    pub shop: bool,
     pub max: bool,
 }
 
@@ -29,6 +30,7 @@ impl Desktop {
             .game
             .join("End/Binaries/Win64/ue4ss/Mods/RetroFitsPortraitPose/Scripts");
         let depth = scripts.join(format!("studio-depth-{id}.hdr"));
+        let clothing = scripts.join(format!("studio-depth-{id}-clothing.hdr"));
         let ready = scripts.join(format!("studio-depth-{id}.ready"));
         let quality = scripts.join(format!("studio-quality-{id}.error"));
         let result = (|| {
@@ -71,7 +73,14 @@ impl Desktop {
                             capture.name,
                             Local::now().format("%Y%m%d-%H%M%S%3f")
                         ));
-                        save(path, &depth, &target, capture).map_err(|error| error.to_string())?;
+                        save(
+                            path,
+                            &depth,
+                            capture.shop.then_some(clothing.as_path()),
+                            &target,
+                            capture,
+                        )
+                        .map_err(|error| error.to_string())?;
                         return Ok(target.to_string_lossy().into_owned());
                     }
                 }
@@ -79,7 +88,7 @@ impl Desktop {
             }
             Err("Rebirth did not finish the screenshot.".into())
         })();
-        for file in [ready, depth, quality] {
+        for file in [ready, depth, clothing, quality] {
             let _ = fs::remove_file(file);
         }
         result
@@ -115,6 +124,7 @@ pub fn portrait_crop(width: u32, height: u32) -> (u32, u32, u32) {
 fn save(
     source: &Path,
     depth: &Path,
+    clothing: Option<&Path>,
     target: &Path,
     capture: &Capture,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -149,13 +159,35 @@ fn save(
                 );
             }
         };
-        let pixels = imageops::crop_imm(&image, left, top, width, height).to_image();
+        let mut pixels = imageops::crop_imm(&image, left, top, width, height).to_image();
         let output_image = if capture.transparent {
-            let mask = read_mask(
-                depth,
-                (image.width(), image.height()),
-                (left, top, width, height),
-            )?;
+            let dimensions = (image.width(), image.height());
+            let crop = (left, top, width, height);
+            let full = read_depth(depth, dimensions, crop)?;
+            let mask: Vec<_> = full.iter().map(|&z| z > 0.0 && z < 4096.0).collect();
+            if !mask.contains(&true) || !mask.contains(&false) {
+                return Err(
+                    "The depth pass did not separate the character from the background.".into(),
+                );
+            }
+            if let Some(clothing) = clothing {
+                let garment = read_depth(clothing, dimensions, crop)?;
+                if !mask
+                    .iter()
+                    .zip(full.iter().zip(&garment))
+                    .any(|(&subject, (a, b))| subject && a == b)
+                {
+                    return Err("The clothing pass did not contain any visible clothing.".into());
+                }
+                for (pixel, (&subject, (a, b))) in pixels
+                    .pixels_mut()
+                    .zip(mask.iter().zip(full.iter().zip(&garment)))
+                {
+                    if subject && a != b {
+                        *pixel = image::Rgba([112, 112, 112, 255]);
+                    }
+                }
+            }
             resample(pixels, &mask, w, h)
         } else if (w, h) == (width, height) {
             pixels
@@ -168,11 +200,11 @@ fn save(
     Ok(())
 }
 
-fn read_mask(
+fn read_depth(
     path: &Path,
     expected: (u32, u32),
     crop: (u32, u32, u32, u32),
-) -> io::Result<Vec<bool>> {
+) -> io::Result<Vec<f32>> {
     let mut file = BufReader::new(fs::File::open(path)?);
     fn line(file: &mut impl BufRead) -> io::Result<String> {
         let mut text = String::new();
@@ -213,14 +245,8 @@ fn read_mask(
         }
         for x in left as usize..(left + crop_width) as usize {
             let distance = f64::from(row[x]) * scales[row[3 * width as usize + x] as usize];
-            mask.push(distance > 0. && distance < 4096.);
+            mask.push(distance as f32);
         }
-    }
-    let filled = mask.iter().filter(|&&value| value).count();
-    if filled == 0 || filled == mask.len() {
-        return Err(io::Error::other(
-            "The depth pass did not separate the character from the background.",
-        ));
     }
     Ok(mask)
 }
@@ -332,7 +358,7 @@ mod tests {
         let mut radiance = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 8\n".to_vec();
         radiance.extend([2, 2, 0, 8, 8, 0, 64, 64, 64, 64, 64, 64, 64]);
         radiance.extend([136, 0, 136, 0, 136, 136]);
-        fs::write(&depth, radiance).unwrap();
+        fs::write(&depth, &radiance).unwrap();
         let capture = Capture {
             started: 0,
             name: "Tifa".into(),
@@ -341,12 +367,28 @@ mod tests {
             folder: files.path().to_owned(),
             portrait: false,
             transparent: true,
+            shop: false,
             max: false,
         };
-        save(&source, &depth, &target, &capture).unwrap();
+        save(&source, &depth, None, &target, &capture).unwrap();
         let png = image::open(&target).unwrap().into_rgba8();
         assert_eq!(png.get_pixel(0, 0).0, [0; 4]);
         assert_eq!(png.get_pixel(1, 0).0, [240, 80, 10, 255]);
+
+        let clothing = files.path().join("clothing.hdr");
+        let shop_target = files.path().join("shop.png");
+        let red = radiance.len() - 14;
+        radiance[red + 1] = 100;
+        fs::write(&clothing, radiance).unwrap();
+        let shop = Capture {
+            shop: true,
+            ..capture
+        };
+        save(&source, &depth, Some(&clothing), &shop_target, &shop).unwrap();
+        let png = image::open(shop_target).unwrap().into_rgba8();
+        assert_eq!(png.get_pixel(0, 0).0, [0; 4]);
+        assert_eq!(png.get_pixel(1, 0).0, [112, 112, 112, 255]);
+        assert_eq!(png.get_pixel(2, 0).0, [240, 80, 10, 255]);
     }
 
     #[test]

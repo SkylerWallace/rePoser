@@ -118,6 +118,7 @@ pub enum Action {
     Size(String),
     ShowFrame(bool),
     Transparent(bool),
+    ShopPortrait,
     Screenshot,
 }
 
@@ -229,6 +230,7 @@ pub struct Studio {
     pub output_size: String,
     pub show_frame: bool,
     pub transparent: bool,
+    pub shop_portrait: bool,
     pub notice: String,
 }
 
@@ -324,6 +326,7 @@ impl Studio {
             output_size: "Automatic".into(),
             show_frame: true,
             transparent: true,
+            shop_portrait: false,
             notice: if installed {
                 "Choose a cutscene or saved pose.".into()
             } else {
@@ -646,8 +649,9 @@ impl Studio {
                     Message::Job,
                 );
             }
-            Action::Portrait(value) => {
-                self.portrait = value;
+            mode @ (Action::Portrait(_) | Action::ShopPortrait) => {
+                self.shop_portrait = matches!(mode, Action::ShopPortrait);
+                self.portrait = !matches!(mode, Action::Portrait(false));
                 self.output_size = "Automatic".into();
                 self.framing.clear();
                 self.update_frame();
@@ -900,6 +904,9 @@ impl Studio {
     }
 
     pub fn size_presets(&self) -> Vec<String> {
+        if self.shop_portrait {
+            return vec!["512 × 512".into()];
+        }
         let mut choices = vec!["Automatic".into(), "Capture default".into()];
         if let Some(geometry) = &self.geometry {
             let values: Vec<_> = geometry
@@ -945,8 +952,13 @@ impl Studio {
             return Err("Invalid Rebirth viewport size.".into());
         };
         let (x, y) = if self.portrait { (crop, crop) } else { (w, h) };
-        let (width, height) = output_size(&self.output_size, x, y, self.scale, self.portrait)?;
-        if self.transparent && (w * self.scale > 16384 || h * self.scale > 16384) {
+        let (width, height) = if self.shop_portrait {
+            output_size("512 × 512", x, y, self.scale, true)?
+        } else {
+            output_size(&self.output_size, x, y, self.scale, self.portrait)?
+        };
+        let transparent = self.transparent || self.shop_portrait;
+        if transparent && (w * self.scale > 16384 || h * self.scale > 16384) {
             return Err("Choose a lower screenshot multiplier for the depth pass.".into());
         }
         self.finish_seek();
@@ -959,11 +971,16 @@ impl Studio {
         fs::create_dir_all(&self.screenshot_folder).map_err(|error| error.to_string())?;
         let capture = Capture {
             folder: self.screenshot_folder.clone(),
-            name: CHARACTERS[self.active_character].replace(' ', "-"),
+            name: format!(
+                "{}{}",
+                CHARACTERS[self.active_character].replace(' ', "-"),
+                if self.shop_portrait { "-shop" } else { "" }
+            ),
             width,
             height,
             portrait: self.portrait,
-            transparent: self.transparent,
+            transparent,
+            shop: self.shop_portrait,
             max: self.max_quality,
             started: 0,
         };
@@ -972,7 +989,9 @@ impl Studio {
             self.scale,
             if self.max_quality { ":max" } else { "" }
         );
-        let viewport = if self.transparent {
+        let viewport = if self.shop_portrait {
+            format!("{w},{h}:silhouette")
+        } else if transparent {
             format!("{w},{h}")
         } else {
             "color".into()

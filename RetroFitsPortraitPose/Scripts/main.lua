@@ -984,6 +984,126 @@ register("rfportrait_preset", function(args)
 end)
 register("rfportrait_assets", listAssets)
 register("rfportrait_clear", function() clearPreview() end)
+local function getPreviewMaterial(component, slot)
+    local overrides = component.OverrideMaterials
+    if slot < #overrides and valid(overrides[slot + 1]) then
+        return overrides[slot + 1]
+    end
+    local materials = component.SkeletalMesh.Materials
+    if slot < #materials then return materials[slot + 1].MaterialInterface end
+end
+
+local function silhouetteMaterialSlots(mesh)
+    local silhouette = {
+        skin = true, head = true, face = true, mouth = true, teeth = true, tongue = true,
+        hair = true, eye = true, eyes = true, iris = true, sclera = true, cornea = true,
+        eyebrow = true, eyebrows = true, eyelash = true, eyelashes = true,
+    }
+    local apparel = {
+        outfit = true, clothing = true, cloth = true, costume = true, armor = true,
+        armour = true, gear = true, helmet = true, hat = true, headgear = true,
+        accessory = true, accessories = true, jewelry = true, jewellery = true,
+        earring = true, earrings = true, piercing = true, crown = true, glove = true, gloves = true,
+        skirt = true, shirt = true, tops = true, pants = true, boots = true,
+    }
+    local slots = {}
+    local count = mesh:GetNumMaterials()
+    for slot = 0, count - 1 do
+        local material = getPreviewMaterial(mesh, slot)
+        if valid(material) then
+            local name = material:GetFullName():match("%.([^%.]+)$") or ""
+            local words = name:gsub("(%u)(%u%l)", "%1_%2"):gsub("(%l)(%u)", "%1_%2"):lower()
+            local isSilhouette = false
+            local isApparel = words:find("head_piece", 1, true) ~= nil
+                or words:find("hair_clip", 1, true) ~= nil or words:find("hair_pin", 1, true) ~= nil
+            for token in words:gmatch("[a-z]+") do
+                isSilhouette = isSilhouette or silhouette[token] == true
+                isApparel = isApparel or apparel[token] == true
+            end
+            if isSilhouette and not isApparel then slots[#slots + 1] = slot end
+        end
+    end
+    assert(#slots > 0 and #slots < count, "Could not separate silhouette and clothing materials")
+    print(prefix .. "Automatically selected silhouette slots: " .. table.concat(slots, ", ") .. "\n")
+    return slots
+end
+
+do
+    local overrides
+
+    local function restore()
+        if not overrides then return end
+        for _, entry in ipairs(overrides) do
+            if valid(entry.component) then
+                entry.component:SetMaterial(entry.slot, 0, entry.original)
+            end
+        end
+        overrides = nil
+    end
+
+    register("rfportrait_shop_material", function(args)
+        local action = args[1]
+        if action == "restore" then
+            restore()
+            return
+        end
+        assert(action == "list" or (action == "try" and #args >= 4 and #args % 2 == 0),
+            "Usage: rfportrait_shop_material list|restore|try <unlit asset path> <component> <slot> [...]")
+        assert(valid(preview), "Load a portrait preview first")
+        local components = {body = preview.SkeletalMeshComponent, pose = previewPoseComponent}
+        if studioFace and valid(studioFace.actor) then
+            components.face = studioFace.actor.SkeletalMeshComponent
+        end
+
+        if action == "list" then
+            for name, component in pairs(components) do
+                if valid(component) then
+                    for slot = 0, component:GetNumMaterials() - 1 do
+                        local material = getPreviewMaterial(component, slot)
+                        if valid(material) then
+                            print(prefix .. string.format("Shop material %s %d %s\n",
+                                name, slot, material:GetFullName()))
+                        end
+                    end
+                end
+            end
+            return
+        end
+
+        restore()
+        local replacement = loadAsset(args[2], "MaterialInterface")
+        local originals = {}
+        local slots = {}
+        for i = 3, #args, 2 do
+            local name, slot = args[i], tonumber(args[i + 1])
+            local component = components[name]
+            assert(valid(component), "Preview component unavailable: " .. name)
+            assert(slot and slot % 1 == 0 and slot >= 0 and slot < component:GetNumMaterials(),
+                "Invalid material slot for " .. name)
+            local key = name .. ":" .. slot
+            assert(not slots[key], "Duplicate slot: " .. key)
+            slots[key] = true
+            local original = getPreviewMaterial(component, slot)
+            assert(valid(original), "Original material unavailable: " .. key)
+            originals[#originals + 1] = {component = component, slot = slot, original = original}
+        end
+
+        overrides = originals
+        local ok, failure = pcall(function()
+            for _, entry in ipairs(originals) do
+                entry.component:SetMaterial(entry.slot, 0, replacement)
+            end
+        end)
+        if not ok then restore(); error(failure, 0) end
+        ExecuteWithDelay(30000, function()
+            ExecuteInGameThread(function()
+                if overrides == originals then restore() end
+            end)
+        end)
+        print(prefix .. "Shop material override active for 30 seconds\n")
+    end)
+end
+
 register("rfportrait_capture", capturePreview)
 register("rfportrait_main_capture", captureMainView)
 register("rfportrait_environment", function(args)
@@ -2474,6 +2594,33 @@ if commandPath then
             end
             return {studioPhysicsRequested and "Native physics requested" or "Native physics disabled"}
         end,
+        portrait_physics_hold = function(mode)
+            assert(mode == "on" or mode == "off", "Choose on or off for the portrait physics hold")
+            local view = studioCamera
+            assert(view and view.physicsEnabled and valid(view.physics), "Preview physics is unavailable")
+            local physics = view.physics
+            if mode == "off" then
+                if view.portraitPhysicsHold then
+                    view.portraitPhysicsHold = nil
+                    physics:SQEX_Bonamik_SetFrozenState(false)
+                end
+                return {}
+            end
+            assert(not view.screenshotPending, "Wait for the current screenshot")
+            physics:SQEX_Bonamik_SetFrozenState(true)
+            local hold = {}
+            view.portraitPhysicsHold = hold
+            ExecuteWithDelay(30000, function()
+                ExecuteInGameThread(function()
+                    if view.portraitPhysicsHold ~= hold then return end
+                    view.portraitPhysicsHold = nil
+                    if studioCamera == view and valid(physics) then
+                        physics:SQEX_Bonamik_SetFrozenState(false)
+                    end
+                end)
+            end)
+            return {"Portrait physics frozen"}
+        end,
         physics_status = function()
             local component = studioCamera and studioCamera.physics
             assert(valid(component), "Preview Bonamik component has not been created")
@@ -2986,7 +3133,7 @@ if commandPath then
         if rate ~= 0 then controlPreviewClip({"play"}, rate) end
         return studioActions.status()
     end
-    local function captureStudioDepth(view, manager, width, height, id, takeColor)
+    local function captureStudioDepth(view, manager, width, height, id, takeColor, clothingOnly, silhouette)
         local world = preview:GetWorld()
         local captureClass = StaticFindObject("/Script/Engine.SceneCapture2D")
         local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
@@ -2996,8 +3143,9 @@ if commandPath then
         local rotation = {Pitch = attitude.Pitch, Yaw = attitude.Yaw, Roll = attitude.Roll}
         local actor = world:SpawnActor(captureClass, location, rotation)
         assert(valid(actor), "Could not spawn the depth camera")
-        local frozen
+        local frozen, maskedMesh
         local function finish()
+            if valid(maskedMesh) then maskedMesh:ShowAllMaterialSections(0) end
             if valid(actor) then actor:K2_DestroyActor() end
             if frozen and valid(view.physics) then view.physics:SQEX_Bonamik_SetFrozenState(false) end
             if view.restoreScreenshotUi then view.restoreScreenshotUi() end
@@ -3013,34 +3161,68 @@ if commandPath then
             capture.CaptureSource = 4 -- SceneDepth in R, in world units.
             capture.PrimitiveRenderMode = 2 -- Capture only the displayed character meshes.
             local mesh = valid(previewPoseComponent) and previewPoseComponent or preview.SkeletalMeshComponent
+            local slots
+            if clothingOnly or silhouette then
+                assert(valid(mesh) and valid(mesh.SkeletalMesh), "No mesh for the clothing depth pass")
+                assert(valid(mesh.ShowMaterialSection) and valid(mesh.ShowAllMaterialSections),
+                    "Clothing depth section visibility is unavailable")
+                slots = silhouetteMaterialSlots(mesh)
+            end
+            local function hideSilhouette()
+                maskedMesh = mesh
+                for _, slot in ipairs(slots) do
+                    mesh:ShowMaterialSection(slot, -1, false, 0)
+                end
+            end
+            if clothingOnly then hideSilhouette() end
             capture:ShowOnlyComponent(mesh)
             if valid(view.gloves) then capture:ShowOnlyComponent(view.gloves) end
             local target = rendering:CreateRenderTarget2D(world, width, height, 6,
                 {R = 0, G = 0, B = 0, A = 1}, false)
             assert(valid(target), "Could not allocate the floating-point depth target")
             capture.TextureTarget = target
-            if view.physicsEnabled and valid(view.physics) then
+            if view.physicsEnabled and valid(view.physics) and not view.portraitPhysicsHold then
                 view.physics:SQEX_Bonamik_SetFrozenState(true)
                 frozen = true
             end
             view.screenshotPending = true
             capture:CaptureScene()
-            takeColor()
+            if not clothingOnly then takeColor() end
+            local function exportDepth(suffix)
+                assert(studioCamera == view and valid(actor) and valid(target), "The depth capture was interrupted")
+                local filename = "studio-depth-" .. id .. suffix .. ".hdr"
+                rendering:ExportRenderTarget(world, target, poseDirectory, filename)
+                local hdr = assert(io.open(poseDirectory .. "/" .. filename, "rb"),
+                    "Rebirth did not write the depth image")
+                local signature = hdr:read(10)
+                hdr:close()
+                assert(signature == "#?RADIANCE", "Rebirth did not export Radiance depth")
+            end
+            local function complete(exported, reason)
+                finish()
+                local ready = assert(io.open(poseDirectory .. "/studio-depth-" .. id .. ".ready", "w"))
+                assert(ready:write(exported and "ok" or tostring(reason):gsub("[\r\n]", " "), "\n"))
+                assert(ready:close())
+            end
             ExecuteWithDelay(1000, function()
                 ExecuteInGameThread(function()
                     local exported, reason = pcall(function()
-                        assert(valid(actor) and valid(target), "The depth capture was interrupted")
-                        rendering:ExportRenderTarget(world, target, poseDirectory, "studio-depth-" .. id .. ".hdr")
-                        local hdr = assert(io.open(poseDirectory .. "/studio-depth-" .. id .. ".hdr", "rb"),
-                            "Rebirth did not write the depth image")
-                        local signature = hdr:read(10)
-                        hdr:close()
-                        assert(signature == "#?RADIANCE", "Rebirth did not export Radiance depth")
+                        exportDepth("")
+                        if silhouette then
+                            assert(valid(mesh), "The preview mesh was removed")
+                            hideSilhouette()
+                            capture:CaptureScene()
+                        end
                     end)
-                    finish()
-                    local ready = assert(io.open(poseDirectory .. "/studio-depth-" .. id .. ".ready", "w"))
-                    assert(ready:write(exported and "ok" or tostring(reason):gsub("[\r\n]", " "), "\n"))
-                    assert(ready:close())
+                    if exported and silhouette then
+                        ExecuteWithDelay(1000, function()
+                            ExecuteInGameThread(function()
+                                complete(pcall(exportDepth, "-clothing"))
+                            end)
+                        end)
+                    else
+                        complete(exported, reason)
+                    end
                 end)
             end)
         end)
@@ -3331,6 +3513,10 @@ if commandPath then
         local view, world = studioCamera, preview:GetWorld()
         assert(not view.screenshotPending, "A screenshot is already in progress")
         local width, height
+        local clothingOnly = viewport and viewport:sub(-5) == ":shop"
+        local silhouette = viewport and viewport:sub(-11) == ":silhouette"
+        if clothingOnly then viewport = viewport:sub(1, -6) end
+        if silhouette then viewport = viewport:sub(1, -12) end
         if viewport and viewport ~= "color" then
             assert(id and id:match("^%d+$"), "Invalid depth capture request")
             width, height = viewport:match("^(%d+),(%d+)$")
@@ -3345,7 +3531,7 @@ if commandPath then
             local ok, failure = pcall(function()
                 if hideUi then hideScreenshotUi(view, controller, id) end
                 if width then
-                    captureStudioDepth(view, controller.PlayerCameraManager, width * scale, height * scale, id, takeColor)
+                    captureStudioDepth(view, controller.PlayerCameraManager, width * scale, height * scale, id, takeColor, clothingOnly, silhouette)
                 else
                     takeColor()
                     if view.restoreScreenshotUi then

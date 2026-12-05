@@ -1159,14 +1159,20 @@ fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
                 text("Capture").size(13),
                 choice(
                     ui,
-                    &["Portrait", "Full Game View"],
-                    if studio.portrait {
+                    &["Portrait", "Shop Silhouette", "Full Game View"],
+                    if studio.shop_portrait {
+                        "Shop Silhouette"
+                    } else if studio.portrait {
                         "Portrait"
                     } else {
                         "Full Game View"
                     },
                     enabled,
-                    |value| Action::Portrait(value == "Portrait")
+                    |value| if value == "Shop Silhouette" {
+                        Action::ShopPortrait
+                    } else {
+                        Action::Portrait(value == "Portrait")
+                    }
                 )
             ]
             .spacing(4)
@@ -1228,11 +1234,15 @@ fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
             Dropdown::new(
                 ui.appearance,
                 studio.size_presets(),
-                Some(studio.output_size.clone()),
+                Some(if studio.shop_portrait {
+                    "512 × 512".into()
+                } else {
+                    studio.output_size.clone()
+                }),
                 |value| Message::Action(Action::Size(value)),
             )
             .width(Fill)
-            .enabled(enabled)
+            .enabled(enabled && !studio.shop_portrait)
             .build(),
         )
         .label_width(88)
@@ -1248,8 +1258,8 @@ fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
             check(
                 ui,
                 "Remove background",
-                studio.transparent,
-                enabled,
+                studio.transparent || studio.shop_portrait,
+                enabled && !studio.shop_portrait,
                 Action::Transparent
             )
         ]
