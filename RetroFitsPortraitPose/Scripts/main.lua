@@ -2239,7 +2239,6 @@ if commandPath then
             local windOk, reason = pcall(setStudioWind, view, studioWindRequested)
             if not windOk then print(prefix .. tostring(reason) .. "\n") end
             component:SQEX_Bonamik_SetFrozenState(false)
-            component:SQEX_Bonamik_SetPreRoll(24, 1)
         end
         view.physicsEnabled = enabled and component:SQEX_Bonamik_IsEnable()
         if view.physicsEnabled then markPhysicsSettling(view) else view.physicsReady = nil end

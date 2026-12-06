@@ -19,6 +19,7 @@ const BRIDGE: &str = "ue4ss/Mods/RetroFitsPortraitPose/Scripts/main.lua";
 const SCRIPT: &[u8] = include_bytes!("../RetroFitsPortraitPose/Scripts/main.lua");
 const STEAM_APP_ID: &str = "2909400";
 const GAME_NAME: &str = "FINAL FANTASY VII REBIRTH";
+const FIX_PAGE: &str = "https://www.nexusmods.com/finalfantasy7rebirth/mods/2521?tab=files";
 const PAGE: &str = "https://www.nexusmods.com/finalfantasy7rebirth/mods/267?tab=files";
 
 pub fn run(job: Job, home: &Path, preferred: Option<&Path>) -> io::Result<Option<Detected>> {
@@ -26,8 +27,13 @@ pub fn run(job: Job, home: &Path, preferred: Option<&Path>) -> io::Result<Option
     let mut game = find_game(preferred, &saved);
     match job {
         Job::Initial | Job::Probe => {}
-        Job::Open => {
-            shell_open(PAGE).map_err(|error| {
+        Job::Open | Job::OpenFix => {
+            shell_open(if matches!(job, Job::OpenFix) {
+                FIX_PAGE
+            } else {
+                PAGE
+            })
+            .map_err(|error| {
                 io::Error::other(format!("Could not open the download page: {error}"))
             })?;
             return Ok(None);
@@ -115,8 +121,10 @@ pub fn run(job: Job, home: &Path, preferred: Option<&Path>) -> io::Result<Option
     if let Some(root) = &report.game {
         let bin = root.join(BIN);
         report.loader = has_loader(&bin);
+        report.needs_1005_fix = is_version_1005(&bin) && !has_1005_fix(&bin);
         report.bridge = fs::read(bin.join(BRIDGE)).is_ok_and(|bytes| bytes == SCRIPT);
         report.running = desktop::game_running_at(root)?;
+        report.active = desktop::game_active_at(root)?;
     }
     Ok(Some(report))
 }
@@ -240,6 +248,52 @@ fn find_game(preferred: Option<&Path>, saved: &Path) -> Option<PathBuf> {
 
 fn has_loader(bin: &Path) -> bool {
     bin.join("dwmapi.dll").is_file() && bin.join("ue4ss/UE4SS.dll").is_file()
+}
+
+fn is_version_1005(bin: &Path) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
+    };
+
+    let exe = desktop::wide(bin.join("ff7rebirth_.exe").as_os_str());
+    let root = desktop::wide(r"\");
+    let mut ignored = 0;
+    // The version APIs write to the supplied buffer and return a pointer into it.
+    unsafe {
+        let size = GetFileVersionInfoSizeW(exe.as_ptr(), &mut ignored);
+        if size == 0 {
+            return false;
+        }
+        let mut data = vec![0u32; (size as usize).div_ceil(size_of::<u32>())];
+        if GetFileVersionInfoW(exe.as_ptr(), 0, size, data.as_mut_ptr().cast()) == 0 {
+            return false;
+        }
+        let mut info = std::ptr::null_mut();
+        let mut len = 0;
+        if VerQueryValueW(data.as_ptr().cast(), root.as_ptr(), &mut info, &mut len) == 0
+            || info.is_null()
+            || (len as usize) < size_of::<VS_FIXEDFILEINFO>()
+        {
+            return false;
+        }
+        let info = info.cast::<VS_FIXEDFILEINFO>().read_unaligned();
+        info.dwSignature == 0xfeef04bd
+            && info.dwProductVersionMS == 0x0001_0000
+            && info.dwProductVersionLS == 5
+    }
+}
+
+fn has_1005_fix(bin: &Path) -> bool {
+    let ue4ss = bin.join("ue4ss");
+    ue4ss
+        .join("UE4SS_Signatures/FText_Constructor.lua")
+        .is_file()
+        && fs::read_to_string(ue4ss.join("VTableLayout.ini")).is_ok_and(|layout| {
+            layout.lines().map(str::trim).any(|line| {
+                line == "unk_FF7R_1005_ExtraVirtual"
+                    || line.starts_with("; Game version 1.005 inserted one virtual")
+            })
+        })
 }
 
 fn assert_closed(root: &Path) -> io::Result<()> {

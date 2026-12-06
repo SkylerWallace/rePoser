@@ -90,19 +90,27 @@ pub fn game_processes(include_launcher: bool) -> io::Result<Vec<u32>> {
 }
 
 pub fn game_running_at(root: &Path) -> io::Result<bool> {
+    game_process_running_at(root, true)
+}
+
+pub fn game_active_at(root: &Path) -> io::Result<bool> {
+    game_process_running_at(root, false)
+}
+
+fn game_process_running_at(root: &Path, include_launcher: bool) -> io::Result<bool> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-    Ok(game_processes(true)?.into_iter().any(|pid| {
+    Ok(game_processes(include_launcher)?.into_iter().any(|pid| {
         let path = unsafe {
             let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if handle.is_null() {
-                return true;
+                return include_launcher;
             }
             let mut path = vec![0; 32768];
             let mut len = path.len() as u32;
             let status = QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut len);
             CloseHandle(handle);
             if status == 0 {
-                return true;
+                return include_launcher;
             }
             PathBuf::from(OsString::from_wide(&path[..len as usize]))
         };

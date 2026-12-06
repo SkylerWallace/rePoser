@@ -9,7 +9,8 @@ rePoser is a Windows tool for previewing cutscene animations, saving character p
 1. Download and open `rePoser.exe`.
 2. rePoser detects Steam and Epic installations of **FINAL FANTASY VII REBIRTH**. If yours isn’t detected, click **Browse for Rebirth…** and select the game’s installation folder.
 3. Follow the setup prompts to install the Rebirth-compatible UE4SS loader and the rePoser bridge. If the game already has a compatible loader, choose **Install bridge** when prompted.
-4. Launch Rebirth after setup finishes. If it was already running, restart it so the bridge can load.
+4. Rebirth 1.005 requires a compatible UE4SS build. Use the [UE4SS 1.005 Fix](https://www.nexusmods.com/finalfantasy7rebirth/mods/2521?tab=files) with RE-UE4SS FF7R, or install the [1.005 Compatible loader](https://www.nexusmods.com/finalfantasy7rebirth/mods/267?tab=files).
+5. Launch Rebirth after setup finishes. If it was already running, restart it so the bridge can load. When rePoser is waiting, the studio opens automatically once the game starts.
 
 ## Using rePoser
 

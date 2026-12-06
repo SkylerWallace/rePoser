@@ -20,6 +20,7 @@ use std::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Dependency {
     Ue4ss,
+    Ue4ss1005Fix,
     Bridge,
 }
 
@@ -27,6 +28,10 @@ impl Dependency {
     fn description(self) -> (&'static str, &'static str) {
         match self {
             Self::Ue4ss => ("Rebirth UE4SS", "Required for live posing and capture."),
+            Self::Ue4ss1005Fix => (
+                "UE4SS 1.005 compatibility fix",
+                "Install the fix over RE-UE4SS FF7R, or use the 1.005 Compatible loader. Then recheck.",
+            ),
             Self::Bridge => (
                 "rePoser bridge",
                 "Install the rePoser scripts into your existing UE4SS setup.",
@@ -38,11 +43,11 @@ impl Dependency {
 #[derive(Debug, Clone)]
 pub(super) enum SetupMessage {
     Recheck,
+    PollGame,
     Browse,
     Download(Dependency),
     InstallArchive,
     Done(Job, Result<Option<Detected>, String>),
-    Continue,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -51,6 +56,7 @@ pub(super) enum Job {
     Probe,
     Browse,
     Open,
+    OpenFix,
     InstallBridge,
     RestartForBridge,
     InstallArchive,
@@ -60,13 +66,15 @@ pub(super) enum Job {
 pub(super) struct Detected {
     pub game: Option<PathBuf>,
     pub loader: bool,
+    pub needs_1005_fix: bool,
     pub bridge: bool,
     pub running: bool,
+    pub active: bool,
 }
 
 impl Detected {
     fn core_ready(&self) -> bool {
-        self.game.is_some() && self.loader && self.bridge
+        self.game.is_some() && self.loader && !self.needs_1005_fix && self.bridge
     }
 
     fn missing(&self) -> Vec<Dependency> {
@@ -74,6 +82,8 @@ impl Detected {
         if self.game.is_some() {
             if !self.loader {
                 missing.push(Dependency::Ue4ss);
+            } else if self.needs_1005_fix {
+                missing.push(Dependency::Ue4ss1005Fix);
             } else if !self.bridge {
                 missing.push(Dependency::Bridge);
             }
@@ -120,20 +130,17 @@ impl App {
         }
         match message {
             Message::CloseWindow(id) if !self.setup.working => iced::window::close(id),
-            Message::Setup(SetupMessage::Continue)
-                if self.setup.detected.core_ready() && !self.setup.working =>
-            {
-                self.enter()
-            }
-            Message::Setup(SetupMessage::Done(Job::Initial, Ok(report))) => {
-                self.setup.finish(Job::Initial, Ok(report));
-                if self.setup.detected.core_ready() && self.setup.detected.missing().is_empty() {
+            Message::Setup(message) => {
+                let task = self.setup.update(message);
+                if !self.setup.working
+                    && self.setup.detected.core_ready()
+                    && self.setup.detected.active
+                {
                     self.enter()
                 } else {
-                    Task::none()
+                    task
                 }
             }
-            Message::Setup(message) => self.setup.update(message),
             _ => Task::none(),
         }
     }
@@ -142,7 +149,16 @@ impl App {
         if let Some(studio) = &self.studio {
             studio.subscription()
         } else {
-            iced::window::close_requests().map(Message::CloseWindow)
+            let close = iced::window::close_requests().map(Message::CloseWindow);
+            if self.setup.detected.core_ready() && !self.setup.working {
+                Subscription::batch([
+                    close,
+                    iced::time::every(std::time::Duration::from_secs(1))
+                        .map(|_| Message::Setup(SetupMessage::PollGame)),
+                ])
+            } else {
+                close
+            }
         }
     }
 
@@ -186,7 +202,7 @@ impl Setup {
         self.notice = match job {
             Job::Initial | Job::Probe => "Checking your installation…",
             Job::Browse => "Waiting for game folder selection…",
-            Job::Open => "Opening the official download page…",
+            Job::Open | Job::OpenFix => "Opening the official download page…",
             Job::RestartForBridge => "Closing Rebirth, updating the bridge, and relaunching…",
             Job::InstallBridge | Job::InstallArchive => "Waiting for the installer to finish…",
         }
@@ -209,6 +225,7 @@ impl Setup {
         match message {
             SetupMessage::Done(job, result) => self.finish(job, result),
             _ if self.working => return Task::none(),
+            SetupMessage::PollGame => self.refresh_active(),
             SetupMessage::Recheck => return self.start(Job::Probe),
             SetupMessage::Browse => return self.start(Job::Browse),
             SetupMessage::Download(Dependency::Bridge) => {
@@ -221,12 +238,22 @@ impl Setup {
             SetupMessage::Download(Dependency::Ue4ss) => {
                 return self.start(Job::Open);
             }
+            SetupMessage::Download(Dependency::Ue4ss1005Fix) => {
+                return self.start(Job::OpenFix);
+            }
             SetupMessage::InstallArchive => {
                 return self.start(Job::InstallArchive);
             }
-            SetupMessage::Continue => {}
         }
         Task::none()
+    }
+
+    fn refresh_active(&mut self) {
+        self.detected.active = self
+            .detected
+            .game
+            .as_deref()
+            .is_some_and(|root| desktop::game_active_at(root).unwrap_or(false));
     }
 
     fn finish(&mut self, job: Job, result: Result<Option<Detected>, String>) {
@@ -235,6 +262,13 @@ impl Setup {
         match result {
             Ok(Some(report)) => {
                 self.detected = report;
+                if self.detected.core_ready()
+                    && !self.detected.active
+                    && let Some(game) = &self.detected.game
+                    && let Err(error) = installation::configure_launcher(game)
+                {
+                    self.notice = format!("Could not register the in-game rePoser hotkey. {error}");
+                }
                 if matches!(job, Job::Browse) {
                     self.explicit_game = self.detected.game.clone();
                 }
@@ -259,7 +293,7 @@ impl Setup {
             .detected
             .game
             .as_ref()
-            .map(|path| path.display().to_string());
+            .map(|path| path.to_string_lossy().replace('/', "\\"));
         let game_label = game.as_deref().unwrap_or(if self.working {
             "Checking for Rebirth…"
         } else {
@@ -319,25 +353,18 @@ impl Setup {
                 Panel::new(ui.appearance, card).padding(12).width(Fill),
             ));
         }
-        if self.detected.running && self.detected.loader && !self.detected.bridge {
+        if self.detected.running && self.detected.missing().contains(&Dependency::Bridge) {
             content = content.push(
                 text("Save your game first. Updating the bridge will force-close Rebirth.")
                     .size(13),
             );
-        } else if self.detected.running && !self.detected.loader {
+        } else if self.detected.running && (!self.detected.loader || self.detected.needs_1005_fix) {
             content = content.push(
                 text("Close Rebirth, then recheck to install the game-side dependencies.").size(13),
             );
         }
-        if self.detected.core_ready() {
-            let label = "Open rePoser";
-            content = content.push(
-                ui.button(label)
-                    .tone(ButtonTone::Important)
-                    .enabled(!self.working)
-                    .on_press(Message::Setup(SetupMessage::Continue))
-                    .build(),
-            );
+        if self.detected.core_ready() && !self.detected.active {
+            content = content.push(text("Waiting for Rebirth…").size(17));
         }
         if !self.notice.is_empty() {
             content = content.push(text(&self.notice).size(13));
@@ -389,5 +416,12 @@ mod tests {
         };
         assert!(studio.core_ready());
         assert_eq!(studio.missing(), []);
+
+        let unpatched = Detected {
+            needs_1005_fix: true,
+            ..studio
+        };
+        assert!(!unpatched.core_ready());
+        assert_eq!(unpatched.missing(), [Dependency::Ue4ss1005Fix]);
     }
 }
