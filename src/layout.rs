@@ -9,8 +9,8 @@ use iced::{
 use sk_iced::{
     components::{
         Appearance, Button, ButtonTone, ColumnResize, DataTable, Dropdown, ExpandableCard,
-        FormField, HeaderResize, Panel, ScrollArea, Scrollbar, Slider, Tab, TableHeader,
-        ToggleSwitch, Tooltip, UiContext, VirtualList,
+        FormField, HeaderResize, Panel, ScrollArea, Scrollbar, Slider, Tab, TableHeader, Tooltip,
+        UiContext, VirtualList,
     },
     motion::Policy,
     palette,
@@ -431,19 +431,32 @@ impl Layout {
         )
         .spacing(6);
 
+        let two_columns = self.width >= 900.;
+        let list_height = if two_columns {
+            LIST_HEIGHT - 3. * ROW_HEIGHT
+        } else {
+            LIST_HEIGHT
+        };
         let browser = match self.page {
-            Page::Animations => self.animations(ui, studio),
-            Page::SavedPoses => saved_poses(ui, studio, self),
+            Page::Animations => self.animations(ui, studio, list_height),
+            Page::SavedPoses => saved_poses(ui, studio, self, list_height),
             Page::PoseEditor => container(text("WIP")).center(Fill).into(),
         };
-        let browser = container(browser).width(Fill).height(BROWSER_HEIGHT);
+        let browser = container(browser)
+            .width(Fill)
+            .height(BROWSER_HEIGHT - LIST_HEIGHT + list_height);
         let view = self.settings_card(ui, SettingsSection::View, move || view_panel(ui, studio));
         let pose = self.settings_card(ui, SettingsSection::Pose, move || pose_panel(ui, studio));
         let screenshot = self.settings_card(ui, SettingsSection::Screenshot, move || {
             screenshot_panel(ui, studio)
         });
-        let controls: Element<'_, _> = if self.width >= 1050. {
-            row![view, pose, screenshot].spacing(12).into()
+        let controls: Element<'_, _> = if two_columns {
+            row![
+                container(view).width(300),
+                column![pose, screenshot].spacing(12).width(Fill)
+            ]
+            .spacing(12)
+            .into()
         } else {
             column![view, pose, screenshot].spacing(12).into()
         };
@@ -509,7 +522,12 @@ impl Layout {
             .build()
     }
 
-    fn animations<'a>(&'a self, ui: UiContext, studio: &'a Studio) -> Element<'a, Message> {
+    fn animations<'a>(
+        &'a self,
+        ui: UiContext,
+        studio: &'a Studio,
+        list_height: f32,
+    ) -> Element<'a, Message> {
         let search = ui
             .text_input("Search cutscenes", &self.search)
             .on_input(|value| Message::Layout(LayoutMessage::Search(value)))
@@ -619,10 +637,10 @@ impl Layout {
         let results: Element<'_, _> = if self.visible.is_empty() {
             container(text("No matching cutscenes."))
                 .padding(10)
-                .height(LIST_HEIGHT)
+                .height(list_height)
                 .into()
         } else {
-            container(items).height(LIST_HEIGHT).width(Fill).into()
+            container(items).height(list_height).width(Fill).into()
         };
         let table = DataTable::new(header, results).width(Fill).build();
 
@@ -791,21 +809,25 @@ fn save_folder_row<'a>(
     path: &std::path::Path,
     folder: Folder,
     edit: fn(String) -> Action,
+    save: Element<'a, Message>,
 ) -> Element<'a, Message> {
     row![
         text("Save to").size(13),
-        ui.text_input("Output folder", &path.to_string_lossy())
-            .width(Fill)
-            .on_input(move |value| Message::Action(edit(value)))
-            .build(),
+        super::path_input::field(ui, path, move |value| Message::Action(edit(value))),
         action_button(ui, "Browse…", Action::Folder(folder), true),
+        save,
     ]
     .spacing(6)
     .align_y(iced::Alignment::Center)
     .into()
 }
 
-fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Element<'a, Message> {
+fn saved_poses<'a>(
+    ui: UiContext,
+    studio: &'a Studio,
+    layout: &'a Layout,
+    list_height: f32,
+) -> Element<'a, Message> {
     let query = studio.saved_search.trim().to_lowercase();
     let mut matches: Vec<_> = studio
         .poses
@@ -857,7 +879,7 @@ fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Ele
     });
     let results: Element<'_, _> = if matches.is_empty() {
         container(text("No matching saved poses.").size(13))
-            .height(LIST_HEIGHT)
+            .height(list_height)
             .padding(8)
             .into()
     } else {
@@ -888,7 +910,7 @@ fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Ele
         })
         .row_height(ROW_HEIGHT)
         .build();
-        container(list).width(Fill).height(LIST_HEIGHT).into()
+        container(list).width(Fill).height(list_height).into()
     };
     column![
         folder_row(ui, &studio.saved_folder, Folder::Saved),
@@ -956,6 +978,60 @@ fn favorite_button(
         .build()
 }
 
+fn number_stepper<'a>(
+    ui: UiContext,
+    text_value: &'a str,
+    value: i32,
+    range: std::ops::RangeInclusive<i32>,
+    enabled: bool,
+    edit: impl Fn(String) -> Action + 'a,
+    set: impl Fn(i32) -> Action,
+) -> Element<'a, Message> {
+    let arrow = |label, shape: &'static [u8], next| {
+        let icon = svg(svg::Handle::from_memory(shape))
+            .width(8)
+            .height(6)
+            .style(move |theme, _| svg::Style {
+                color: Some(color(ui.appearance.tokens(theme).text)),
+            });
+        ui.button(label)
+            .content(container(icon).center(Fill))
+            .width(18)
+            .height(13)
+            .padding(0)
+            .style(move |theme, status| {
+                let mut style = ui.appearance.tokens(theme).toggle_button(false)(theme, status);
+                style.border.radius = 1.5.into();
+                style
+            })
+            .enabled(enabled && range.contains(&next))
+            .on_press(Message::Action(set(next)))
+            .build()
+    };
+    let input = ui
+        .text_input("", text_value)
+        .width(70)
+        .padding(iced::Padding {
+            right: 22.,
+            ..iced::Padding::new(5.)
+        })
+        .enabled(enabled)
+        .on_input(move |text| Message::Action(edit(text)))
+        .build();
+    let arrows = column![
+        arrow("Increase", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 6"><path d="M0 6 4 0 8 6Z"/></svg>"#, value + 1),
+        arrow("Decrease", br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 6"><path d="M0 0 8 0 4 6Z"/></svg>"#, value - 1),
+    ];
+    iced::widget::stack![
+        input,
+        container(arrows)
+            .align_right(Fill)
+            .center_y(Fill)
+            .padding([0, 1]),
+    ]
+    .into()
+}
+
 fn view_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
     let enabled = studio.active && studio.in_shot && !studio.busy();
     let mut controls = column![
@@ -1014,50 +1090,51 @@ fn view_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
     .with_appearance(ui.appearance)
     .width(Fill)
     .enabled(enabled);
-    controls = controls
-        .push(
-            FormField::new(
-                ui.appearance,
-                "FOV",
-                row![
-                    fov,
-                    ui.text_input("45", &studio.fov_text)
-                        .width(54)
-                        .enabled(enabled)
-                        .on_input(|value| Message::Action(Action::FieldOfViewText(value)))
-                        .build(),
-                ]
-                .spacing(7)
-                .align_y(iced::Alignment::Center),
-            )
-            .label_width(88)
-            .build(),
-        )
-        .push(
+    controls = controls.push(
+        FormField::new(
+            ui.appearance,
+            "FOV",
             row![
-                material_tab(
+                fov,
+                number_stepper(
                     ui,
-                    Message::Action(Action::ModelSliders(true)),
-                    "Model",
-                    studio.model_sliders
-                ),
-                material_tab(
-                    ui,
-                    Message::Action(Action::ModelSliders(false)),
-                    "Camera",
-                    !studio.model_sliders
+                    &studio.fov_text,
+                    studio.fov,
+                    FOV_RANGE,
+                    enabled,
+                    Action::FieldOfViewText,
+                    Action::FieldOfView
                 ),
             ]
-            .spacing(6),
-        );
-    for (index, label) in [
-        (0, "Yaw (Z-axis)"),
-        (4, "Pitch (Y-axis)"),
-        (5, "Roll (X-axis)"),
-        (1, "X offset"),
-        (2, "Y offset"),
-        (3, "Z offset"),
-    ] {
+            .spacing(7)
+            .align_y(iced::Alignment::Center),
+        )
+        .label_width(88)
+        .build(),
+    );
+    controls = controls.push(check(
+        ui,
+        "Hide party members",
+        studio.hide_party,
+        true,
+        Action::HideParty,
+    ));
+    let tabs = row![
+        material_tab(
+            ui,
+            Message::Action(Action::ModelSliders(true)),
+            "Model",
+            studio.model_sliders
+        ),
+        material_tab(
+            ui,
+            Message::Action(Action::ModelSliders(false)),
+            "Camera",
+            !studio.model_sliders
+        ),
+    ]
+    .spacing(6);
+    let axis_control = |(index, label): (usize, &'static str)| {
         let limit = studio.view_axis_limit(index);
         let axis = Slider::new(-limit..=limit, studio.slider_axes()[index], move |value| {
             Message::Action(Action::Axis(index, value))
@@ -1065,20 +1142,32 @@ fn view_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
         .with_appearance(ui.appearance)
         .width(Fill)
         .enabled(enabled);
-        let value = ui
-            .text_input("0", &studio.axis_text[index])
-            .width(54)
-            .enabled(enabled)
-            .on_input(move |value| Message::Action(Action::AxisText(index, value)))
-            .build();
+        let value = number_stepper(
+            ui,
+            &studio.axis_text[index],
+            studio.slider_axes()[index],
+            -limit..=limit,
+            enabled,
+            move |value| Action::AxisText(index, value),
+            |value| Action::Axis(index, value),
+        );
         let adjustment = row![axis, value]
             .spacing(7)
             .align_y(iced::Alignment::Center);
-        controls = controls.push(
-            FormField::new(ui.appearance, label, adjustment)
-                .label_width(88)
-                .build(),
-        );
+        FormField::new(ui.appearance, label, adjustment)
+            .label_width(88)
+            .build()
+    };
+    controls = controls.push(tabs);
+    for axis in [
+        (5, "Roll (X-axis)"),
+        (4, "Pitch (Y-axis)"),
+        (0, "Yaw (Z-axis)"),
+        (1, "X offset"),
+        (2, "Y offset"),
+        (3, "Z offset"),
+    ] {
+        controls = controls.push(axis_control(axis));
     }
     let reset = icon_button(
         ui,
@@ -1088,23 +1177,16 @@ fn view_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
         enabled,
         ButtonTone::Default,
     );
-    let input_switch = ToggleSwitch::new(ui.appearance, ui.motion, studio.keyboard_camera)
-        .enabled(enabled || studio.keyboard_camera)
-        .on_toggle(|value| Message::Action(Action::KeyboardCamera(value)))
-        .build();
-    let party_switch = ToggleSwitch::new(ui.appearance, ui.motion, studio.hide_party)
-        .on_toggle(|value| Message::Action(Action::HideParty(value)))
-        .build();
-    let controls = controls.push(
-        row![party_switch, text("Hide party members").size(12)]
-            .spacing(8)
-            .align_y(iced::Alignment::Center),
-    );
     controls
         .push(
             row![
-                input_switch,
-                text("Enable camera controls").size(12),
+                check(
+                    ui,
+                    "Camera controls",
+                    studio.keyboard_camera,
+                    enabled || studio.keyboard_camera,
+                    Action::KeyboardCamera,
+                ),
                 iced::widget::space().width(Fill),
                 reset,
             ]
@@ -1136,16 +1218,20 @@ fn pose_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
         )
         .label_width(74)
         .build(),
-        save_folder_row(ui, &studio.pose_folder, Folder::Pose, Action::PoseFolder),
-        container(icon_button(
+        save_folder_row(
             ui,
-            "Save Pose",
-            include_bytes!("icons/save.svg"),
-            Action::SavePose,
-            studio.active && studio.duration > 0 && studio.in_shot && !studio.busy(),
-            ButtonTone::Important
-        ))
-        .align_right(Fill),
+            &studio.pose_folder,
+            Folder::Pose,
+            Action::PoseFolder,
+            icon_button(
+                ui,
+                "Save Pose",
+                include_bytes!("icons/save.svg"),
+                Action::SavePose,
+                studio.active && studio.duration > 0 && studio.in_shot && !studio.busy(),
+                ButtonTone::Important
+            ),
+        ),
     ]
     .spacing(7)
     .into()
@@ -1153,6 +1239,23 @@ fn pose_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
 
 fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
     let enabled = !studio.busy();
+    let options = row![
+        check(
+            ui,
+            "Show frame",
+            studio.show_frame,
+            enabled,
+            Action::ShowFrame
+        ),
+        check(
+            ui,
+            "Remove background",
+            studio.transparent || studio.shop_portrait,
+            enabled && !studio.shop_portrait,
+            Action::Transparent
+        )
+    ]
+    .spacing(8);
     column![
         row![
             column![
@@ -1228,57 +1331,43 @@ fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
             .width(Fill),
         ]
         .spacing(8),
-        FormField::new(
-            ui.appearance,
-            "Size presets",
-            Dropdown::new(
-                ui.appearance,
-                studio.size_presets(),
-                Some(if studio.shop_portrait {
-                    "512 × 512".into()
-                } else {
-                    studio.output_size.clone()
-                }),
-                |value| Message::Action(Action::Size(value)),
-            )
-            .width(Fill)
-            .enabled(enabled && !studio.shop_portrait)
-            .build(),
-        )
-        .label_width(88)
-        .build(),
         row![
-            check(
-                ui,
-                "Show frame",
-                studio.show_frame,
-                enabled,
-                Action::ShowFrame
-            ),
-            check(
-                ui,
-                "Remove background",
-                studio.transparent || studio.shop_portrait,
-                enabled && !studio.shop_portrait,
-                Action::Transparent
-            )
+            column![
+                text("Output resolution").size(13),
+                Dropdown::new(
+                    ui.appearance,
+                    studio.size_presets(),
+                    Some(if studio.shop_portrait {
+                        "512 × 512".into()
+                    } else {
+                        studio.output_size.clone()
+                    }),
+                    |value| Message::Action(Action::Size(value)),
+                )
+                .width(Fill)
+                .enabled(enabled && !studio.shop_portrait)
+                .build(),
+            ]
+            .spacing(4)
+            .width(Fill),
+            iced::widget::space().width(Fill),
         ]
         .spacing(8),
+        options,
         save_folder_row(
             ui,
             &studio.screenshot_folder,
             Folder::Screenshot,
-            Action::ScreenshotFolder
+            Action::ScreenshotFolder,
+            icon_button(
+                ui,
+                "Take Screenshot",
+                include_bytes!("icons/photo_camera.svg"),
+                Action::Screenshot,
+                studio.active && studio.in_shot && enabled,
+                ButtonTone::Important
+            ),
         ),
-        container(icon_button(
-            ui,
-            "Take Screenshot",
-            include_bytes!("icons/photo_camera.svg"),
-            Action::Screenshot,
-            studio.active && studio.in_shot && enabled,
-            ButtonTone::Important
-        ))
-        .align_right(Fill),
     ]
     .spacing(6)
     .into()

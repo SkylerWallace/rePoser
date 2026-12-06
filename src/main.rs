@@ -8,6 +8,7 @@ mod desktop;
 mod frame;
 mod installation;
 mod layout;
+mod path_input;
 mod scene_timing;
 mod setup;
 mod uuu_pose;
@@ -109,6 +110,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     )
     .title(APP_NAME)
     .theme(STUDIO_THEME)
+    .font(include_bytes!("../assets/CascadiaMono-Regular.ttf").as_slice())
     .window(iced::window::Settings {
         size: iced::Size::new(STUDIO_WIDTH, 980.),
         min_size: Some(iced::Size::new(620., 520.)),

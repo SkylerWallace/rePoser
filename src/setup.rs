@@ -427,6 +427,13 @@ pub(super) fn prepare_resources() -> io::Result<PathBuf> {
     if !license.exists() {
         fs::write(license, include_bytes!("../retoc.LICENSE"))?;
     }
+    let font_license = resources.join("CascadiaMono.LICENSE");
+    if !font_license.exists() {
+        fs::write(
+            font_license,
+            include_bytes!("../assets/CascadiaMono.LICENSE"),
+        )?;
+    }
     Ok(resources)
 }
 
