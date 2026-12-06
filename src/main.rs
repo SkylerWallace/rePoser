@@ -124,6 +124,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[derive(Debug, Clone)]
 enum Message {
     Setup(setup::SetupMessage),
+    StudioTask(u64, Box<Message>),
     Layout(LayoutMessage),
     Mesh(String),
     Action(Action),

@@ -430,9 +430,16 @@ impl Studio {
         Subscription::batch(subscriptions)
     }
 
+    pub(super) fn finish_after_game_exit(mut self) -> Option<window::Id> {
+        if let Some(request) = self.request.take() {
+            self.bridge.withdraw(&request.id);
+        }
+        self.closing
+    }
+
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Setup(_) => {}
+            Message::Setup(_) | Message::StudioTask(_, _) => {}
             Message::Layout(message) => {
                 if let Err(error) = self.layout.update(message) {
                     self.notice = format!("Could not save favorites. {error}");

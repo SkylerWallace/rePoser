@@ -94,6 +94,7 @@ impl Detected {
 
 pub(super) struct App {
     studio: Option<Box<Studio>>,
+    studio_generation: u64,
     setup: Setup,
 }
 
@@ -110,6 +111,7 @@ impl App {
         (
             Self {
                 studio: None,
+                studio_generation: 0,
                 setup,
             },
             task,
@@ -125,8 +127,32 @@ impl App {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        if let Some(studio) = &mut self.studio {
-            return studio.update(message);
+        if self.studio.is_some() {
+            if matches!(
+                message,
+                Message::Setup(SetupMessage::PollGame) | Message::CloseWindow(_)
+            ) && self.setup.refresh_active() == Some(false)
+            {
+                let closing = self.studio.take().unwrap().finish_after_game_exit();
+                let window = match message {
+                    Message::CloseWindow(id) => Some(id),
+                    _ => closing,
+                };
+                return window.map_or_else(Task::none, iced::window::close);
+            }
+            let message = match message {
+                Message::StudioTask(generation, message)
+                    if generation == self.studio_generation =>
+                {
+                    *message
+                }
+                Message::StudioTask(_, _) | Message::Setup(SetupMessage::PollGame) => {
+                    return Task::none();
+                }
+                message => message,
+            };
+            let task = self.studio.as_mut().unwrap().update(message);
+            return self.scope_studio_task(task);
         }
         match message {
             Message::CloseWindow(id) if !self.setup.working => iced::window::close(id),
@@ -146,20 +172,24 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        if let Some(studio) = &self.studio {
-            studio.subscription()
+        let current = self.studio.as_ref().map_or_else(
+            || iced::window::close_requests().map(Message::CloseWindow),
+            |studio| studio.subscription(),
+        );
+        if self.setup.detected.core_ready() && !self.setup.working {
+            Subscription::batch([
+                current,
+                iced::time::every(std::time::Duration::from_millis(500))
+                    .map(|_| Message::Setup(SetupMessage::PollGame)),
+            ])
         } else {
-            let close = iced::window::close_requests().map(Message::CloseWindow);
-            if self.setup.detected.core_ready() && !self.setup.working {
-                Subscription::batch([
-                    close,
-                    iced::time::every(std::time::Duration::from_secs(1))
-                        .map(|_| Message::Setup(SetupMessage::PollGame)),
-                ])
-            } else {
-                close
-            }
+            current
         }
+    }
+
+    fn scope_studio_task(&self, task: Task<Message>) -> Task<Message> {
+        let generation = self.studio_generation;
+        task.map(move |message| Message::StudioTask(generation, Box::new(message)))
     }
 
     fn enter(&mut self) -> Task<Message> {
@@ -183,8 +213,9 @@ impl App {
         if let Err(error) = launcher {
             studio.notice = format!("Could not register the in-game rePoser hotkey. {error}");
         }
+        self.studio_generation += 1;
         self.studio = Some(Box::new(studio));
-        task
+        self.scope_studio_task(task)
     }
 }
 
@@ -225,7 +256,9 @@ impl Setup {
         match message {
             SetupMessage::Done(job, result) => self.finish(job, result),
             _ if self.working => return Task::none(),
-            SetupMessage::PollGame => self.refresh_active(),
+            SetupMessage::PollGame => {
+                self.refresh_active();
+            }
             SetupMessage::Recheck => return self.start(Job::Probe),
             SetupMessage::Browse => return self.start(Job::Browse),
             SetupMessage::Download(Dependency::Bridge) => {
@@ -248,12 +281,10 @@ impl Setup {
         Task::none()
     }
 
-    fn refresh_active(&mut self) {
-        self.detected.active = self
-            .detected
-            .game
-            .as_deref()
-            .is_some_and(|root| desktop::game_active_at(root).unwrap_or(false));
+    fn refresh_active(&mut self) -> Option<bool> {
+        let active = desktop::game_active_at(self.detected.game.as_deref()?).ok()?;
+        self.detected.active = active;
+        Some(active)
     }
 
     fn finish(&mut self, job: Job, result: Result<Option<Detected>, String>) {
