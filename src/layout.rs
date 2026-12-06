@@ -609,7 +609,7 @@ impl Layout {
                     cells,
                     index,
                     self.selected == scene.name,
-                    (studio.installed && !studio.busy())
+                    (studio.installed && !studio.paused && !studio.busy())
                         .then_some(Message::Action(Action::SelectScene(scene.name))),
                 )
             },
@@ -882,7 +882,7 @@ fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Ele
                 cells,
                 index,
                 studio.selected_pose.as_ref() == Some(pose),
-                (studio.installed && !studio.busy())
+                (studio.installed && !studio.paused && !studio.busy())
                     .then_some(Message::Action(Action::SelectPose(pose.clone()))),
             )
         })
@@ -1526,15 +1526,23 @@ fn activity_footer<'a>(ui: UiContext, studio: &'a Studio) -> Element<'a, Message
     } else {
         iced::widget::space().height(4).into()
     };
-    let end_preview = ui
-        .button("End Preview Session")
-        .tone(ButtonTone::Warning)
-        .enabled(!studio.busy() && studio.active)
-        .on_press(Message::ClosePreview)
+    let preview_toggle = ui
+        .button(if studio.paused {
+            "Resume rePoser"
+        } else {
+            "Pause rePoser"
+        })
+        .tone(if studio.paused {
+            ButtonTone::Important
+        } else {
+            ButtonTone::Warning
+        })
+        .enabled(!studio.busy() && (studio.paused || studio.active))
+        .on_press(Message::ToggleStudioPause)
         .build();
     let status = row![
         container(text(status.unwrap_or(&studio.notice)).size(13)).width(Fill),
-        end_preview,
+        preview_toggle,
     ]
     .spacing(12)
     .align_y(iced::Alignment::Center);

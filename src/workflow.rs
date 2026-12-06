@@ -181,6 +181,7 @@ pub struct Studio {
     preparing: bool,
     exporting: bool,
     preview_may_exist: bool,
+    pub(super) paused: bool,
     auto_outfit: bool,
     last_outfit_probe: Option<Instant>,
     last_status: Instant,
@@ -277,6 +278,7 @@ impl Studio {
             preparing: false,
             exporting: false,
             preview_may_exist: false,
+            paused: false,
             auto_outfit: installed,
             last_outfit_probe: None,
             last_status: Instant::now(),
@@ -448,7 +450,16 @@ impl Studio {
             Message::Mesh(value) => self.mesh = value,
             Message::Seek(value) => self.seek(value),
             Message::SeekDone => self.finish_seek(),
-            Message::ClosePreview => self.close_preview(),
+            Message::ToggleStudioPause if !self.busy() => {
+                if self.paused && self.check_mesh() {
+                    self.paused = false;
+                    self.open_outfit();
+                } else if !self.paused && self.active {
+                    self.paused = true;
+                    self.close_preview();
+                }
+            }
+            Message::ToggleStudioPause => {}
             Message::CloseWindow(id) => {
                 if !self.preview_may_exist
                     && self.lease.is_none()
@@ -478,7 +489,7 @@ impl Studio {
                 self.character = index;
                 self.layout.set_character(IDS[index]);
                 self.stock_outfits();
-                self.auto_outfit = self.installed;
+                self.auto_outfit = self.installed && !self.paused;
                 self.last_outfit_probe = None;
                 self.refresh_poses();
                 return self.discover();
@@ -489,7 +500,9 @@ impl Studio {
             }
             Action::ApplyMesh => self.apply_mesh(),
             Action::Discover => return self.discover(),
-            Action::SelectScene(scene) if !self.busy() && self.installed && self.check_mesh() => {
+            Action::SelectScene(scene)
+                if !self.paused && !self.busy() && self.installed && self.check_mesh() =>
+            {
                 self.layout.select_scene(scene);
                 self.auto_outfit = false;
                 let desktop = self.desktop.clone();
@@ -604,7 +617,9 @@ impl Studio {
                 }
             }
             Action::SavedSearch(value) => self.saved_search = value,
-            Action::SelectPose(pose) if self.installed && !self.busy() && self.check_mesh() => {
+            Action::SelectPose(pose)
+                if !self.paused && self.installed && !self.busy() && self.check_mesh() =>
+            {
                 self.auto_outfit = false;
                 self.active_character = self.character;
                 self.selected_pose = Some(pose.clone());
@@ -726,7 +741,7 @@ impl Studio {
     }
 
     fn apply_mesh(&mut self) {
-        if !self.installed || self.busy() || !self.check_mesh() {
+        if self.paused || !self.installed || self.busy() || !self.check_mesh() {
             return;
         }
         if self.active && self.character == self.active_character {
@@ -1325,7 +1340,12 @@ impl Studio {
             }
             Effect::Close => {
                 self.reset_preview();
-                self.notice = "Preview closed.".into();
+                self.notice = if self.paused {
+                    "rePoser paused."
+                } else {
+                    "Preview closed."
+                }
+                .into();
                 if let Some(window) = self.closing.take() {
                     return window::close(window);
                 }

@@ -131,7 +131,7 @@ enum Message {
     Job(JobResult),
     Seek(u32),
     SeekDone,
-    ClosePreview,
+    ToggleStudioPause,
     CloseWindow(iced::window::Id),
     Tick,
     AnimationFrame(iced::time::Instant),
