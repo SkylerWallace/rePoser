@@ -1,4 +1,4 @@
-//! Tagged Sequencer properties in Rebirth's extracted UE4 IoStore packages.
+//! Sequencer properties in Rebirth's extracted UE4 IoStore packages.
 use std::{collections::HashMap, fmt::Write, fs, path::Path};
 
 type Result<T> = std::result::Result<T, String>;
@@ -237,15 +237,103 @@ fn movie<'a, 'b>(records: &'b Records<'a>) -> Result<&'b Props<'a>> {
         .map(|r| &r.2)
         .ok_or_else(|| "Missing MovieScene".into())
 }
-fn rate_and_range(records: &Records<'_>, names: &[String]) -> Result<(f64, Range)> {
+fn rate_and_range(package: &Package, records: &Records<'_>) -> Result<(f64, Range, bool)> {
     let movie = movie(records)?;
+    if !movie.contains_key("TickResolution") {
+        let (_, _, payload) = package
+            .payloads()
+            .find(|(name, ..)| *name == "MovieScene")
+            .ok_or("Missing MovieScene")?;
+        // These headers serialize PlaybackRange, TickResolution, DisplayRate,
+        // and Signature after the variable-length track and binding arrays.
+        if payload.starts_with(&[4, 2, 2, 6, 4, 3])
+            || payload.starts_with(&[1, 4, 1, 2, 2, 6, 4, 3])
+        {
+            let tail = &payload[payload
+                .len()
+                .checked_sub(42)
+                .ok_or("Truncated MovieScene")?..];
+            let ticks = packed_frame_rate(bytes(tail, 10, 6)?)?;
+            packed_frame_rate(bytes(tail, 16, 6)?)?;
+            return Ok((ticks, range(bytes(tail, 0, 10)?)?, true));
+        }
+    }
+    let names = &package.names;
     let rate = props(get(movie, "TickResolution")?, names);
     let ticks = f64::from(integer(Some(&get(&rate, "Numerator")?), 0, names))
         / f64::from(integer(rate.get("Denominator"), 1, names));
-    if !ticks.is_finite() || ticks == 0.0 {
+    if !ticks.is_finite() || ticks <= 0.0 {
         return Err("Invalid Sequencer tick rate".into());
     }
-    Ok((ticks, range(get(movie, "PlaybackRange")?)?))
+    Ok((ticks, range(get(movie, "PlaybackRange")?)?, false))
+}
+
+fn packed_frame_rate(data: &[u8]) -> Result<f64> {
+    // FFrameRate stores Numerator and omits the default Denominator of 1.
+    if !data.starts_with(&[0, 3]) {
+        return Err("Unsupported unversioned Sequencer frame rate".into());
+    }
+    let numerator = int(data, 2)?;
+    if numerator <= 0 {
+        return Err("Invalid Sequencer tick rate".into());
+    }
+    Ok(f64::from(numerator))
+}
+
+fn check_packed_subsection(name: &str, payload: &[u8]) -> Result<()> {
+    // These layouts omit the subsequence timing parameters. Cinematic shots
+    // have an extra serialized display name before the sequence reference.
+    let (payload, header_len) = if name == "MovieSceneCinematicShotSection" {
+        let shot = payload
+            .strip_prefix(&[0, 2, 5, 2, 4, 2])
+            .ok_or("Unsupported unversioned Sequencer shot section")?;
+        let header_len = if shot.starts_with(&[13, 3]) {
+            2
+        } else if shot.starts_with(&[5, 2, 7, 3]) {
+            4
+        } else {
+            return Err("Unsupported unversioned Sequencer shot section".into());
+        };
+        let name_len = word(shot, header_len)? as usize;
+        let body = bytes(shot, header_len + 4, name_len)?;
+        if body.last() != Some(&0) {
+            return Err("Invalid Sequencer shot name".into());
+        }
+        (&shot[header_len + 4 + name_len..], header_len)
+    } else {
+        let section = payload
+            .strip_prefix(&[4, 2, 4, 2])
+            .ok_or("Unsupported unversioned Sequencer subsequence section")?;
+        let header_len = if section.starts_with(&[13, 3]) { 2 } else { 4 };
+        if header_len == 4 && !section.starts_with(&[5, 2, 7, 3]) {
+            return Err("Unsupported unversioned Sequencer subsequence section".into());
+        }
+        (&section[header_len..], header_len)
+    };
+    if payload.len() != if header_len == 2 { 34 } else { 35 } {
+        return Err("Unsupported unversioned Sequencer subsequence section size".into());
+    }
+    Ok(())
+}
+
+fn packed_animation(payload: &[u8]) -> Result<(&[u8], Range)> {
+    let fields = payload
+        .strip_prefix(&[0, 2, 19, 2, 13, 3])
+        .ok_or("Unsupported unversioned Sequencer animation section")?;
+    let fields = if let Some(fields) = fields.strip_prefix(&[8, 3]) {
+        fields
+    } else if let Some(fields) = fields.strip_prefix(&[6, 2, 1, 3]) {
+        // The facial slot name precedes the animation reference.
+        fields
+            .get(8..)
+            .ok_or("Truncated facial animation parameters")?
+    } else {
+        return Err("Unsupported unversioned Sequencer animation parameters".into());
+    };
+    if fields.len() != 38 {
+        return Err("Unsupported unversioned Sequencer animation section size".into());
+    }
+    Ok((bytes(fields, 0, 8)?, range(bytes(fields, 8, 10)?)?))
 }
 fn references(raw: &[u8]) -> Result<Vec<usize>> {
     let count = word(raw, 0)? as usize;
@@ -383,18 +471,22 @@ pub fn read(root_path: &Path, child_path: &Path, character: &str) -> Result<Stri
     let child = Package::read(child_path)?;
     let root_records = root.records();
     let child_records = child.records();
-    let (root_rate, root_range) = rate_and_range(&root_records, &root.names)?;
-    let (child_rate, child_range) = rate_and_range(&child_records, &child.names)?;
+    let (root_rate, root_range, root_packed) = rate_and_range(&root, &root_records)?;
+    let (child_rate, child_range, child_packed) = rate_and_range(&child, &child_records)?;
     let seconds = |frame: i32, rate: f64| f64::from(frame) / rate;
     let spans = |(a, b), rate| (seconds(a, rate), seconds(b, rate));
     if spans(root_range, root_rate) != spans(child_range, child_rate) {
         return Err("This cutscene uses a different character subsequence range".into());
     }
-    for (_, name, properties) in &root_records {
+    for ((_, name, properties), (_, _, payload)) in root_records.iter().zip(root.payloads()) {
         if !matches!(
             *name,
             "MovieSceneSubSection" | "MovieSceneCinematicShotSection"
         ) {
+            continue;
+        }
+        if root_packed {
+            check_packed_subsection(name, payload)?;
             continue;
         }
         let Some(raw) = properties.get("Parameters") else {
@@ -419,19 +511,30 @@ pub fn read(root_path: &Path, child_path: &Path, character: &str) -> Result<Stri
         .ok_or("Invalid scene filename")?;
     let prefix = format!("{expected}_{character}_");
     let mut tracks = Vec::new();
-    for (_, name, properties) in &child_records {
+    for ((_, name, properties), (_, _, payload)) in child_records.iter().zip(child.payloads()) {
         if *name != "MovieSceneSkeletalAnimationSection" {
             continue;
         }
-        let Some(raw) = properties.get("Params") else {
-            continue;
-        };
-        let params = props(raw, &child.names);
-        let Some(reference) = params
-            .get("RefOnDisconnected")
-            .or_else(|| params.get("Animation"))
-        else {
-            continue;
+        let params;
+        let packed_range;
+        let reference = if child_packed {
+            let (reference, section) = packed_animation(payload)?;
+            packed_range = Some(section);
+            params = HashMap::new();
+            reference
+        } else {
+            packed_range = None;
+            let Some(raw) = properties.get("Params") else {
+                continue;
+            };
+            params = props(raw, &child.names);
+            let Some(reference) = params
+                .get("RefOnDisconnected")
+                .or_else(|| params.get("Animation"))
+            else {
+                continue;
+            };
+            reference
         };
         if reference.len() < 8 || word(reference, 4)? != 0 {
             continue;
@@ -444,7 +547,10 @@ pub fn read(root_path: &Path, child_path: &Path, character: &str) -> Result<Stri
         }) {
             continue;
         }
-        let (begin, end) = range(get(properties, "SectionRange")?)?;
+        let (begin, end) = match packed_range {
+            Some(section) => section,
+            None => range(get(properties, "SectionRange")?)?,
+        };
         let rate = float(params.get("PlayRate"))?;
         let offset = i64::from(integer(params.get("StartFrameOffset"), 0, &child.names))
             + i64::from(integer(

@@ -148,6 +148,7 @@ pub enum Action {
     ApplyMesh,
     Discover,
     SelectScene(&'static str),
+    SelectGameplay(&'static str),
     PlayPause,
     Step(bool),
     StepSize(String),
@@ -206,6 +207,7 @@ pub enum JobResult {
 enum Effect {
     None,
     Scene(String),
+    Gameplay,
     Outfit,
     CharacterTab {
         target: u64,
@@ -943,6 +945,7 @@ impl Studio {
             .find_map(|command| match &command.effect {
                 Effect::CheckBridge => Some("Connecting to Rebirth…"),
                 Effect::Scene(_) => Some("Loading cutscene and animations…"),
+                Effect::Gameplay => Some("Loading gameplay animation…"),
                 Effect::Outfit | Effect::BackgroundCharacter => Some("Loading character model…"),
                 Effect::CharacterTab { .. } => Some("Switching character…"),
                 Effect::Saved(..) => Some("Loading saved pose…"),
@@ -952,7 +955,7 @@ impl Studio {
                 Effect::Screenshot(..) => Some("Capturing screenshot…"),
                 Effect::Close => Some("Restoring Rebirth…"),
                 Effect::None if command.action == "model" => Some("Loading character model…"),
-                Effect::None if command.action == "play" => Some("Preparing cutscene playback…"),
+                Effect::None if command.action == "play" => Some("Starting playback…"),
                 Effect::None if command.action == "lighting" => Some("Applying lighting…"),
                 Effect::None if command.action == "screenshot_done" => {
                     Some("Restoring capture settings…")
@@ -1156,6 +1159,22 @@ impl Studio {
                         data: desktop.scene(scene, character),
                     },
                     Message::Job,
+                );
+            }
+            Action::SelectGameplay(clip)
+                if !self.paused && !self.busy() && self.installed && self.check_mesh() =>
+            {
+                let Some((_, name)) = clip.rsplit_once('/') else {
+                    return Task::none();
+                };
+                let object = format!("/Game/Motion/Player/{clip}.{name}");
+                self.layout.select_scene(clip);
+                self.auto_outfit = false;
+                self.active_character = self.character;
+                self.enqueue(
+                    "load",
+                    format!("{} {object}", self.mesh.trim()),
+                    Effect::Gameplay,
                 );
             }
             Action::PlayPause if self.session.is_some() && !self.busy() => {
@@ -2574,7 +2593,7 @@ impl Studio {
                     self.blocked_since = None;
                     if matches!(
                         command.effect,
-                        Effect::Scene(_) | Effect::Saved(..) | Effect::Outfit
+                        Effect::Scene(_) | Effect::Gameplay | Effect::Saved(..) | Effect::Outfit
                     ) {
                         self.preview_may_exist = true;
                         self.notice = "Loading preview in Rebirth…".into();
@@ -2659,9 +2678,10 @@ impl Studio {
                         self.reset_preview();
                         self.finish_thumbnail(&target, Err(self.notice.clone()));
                     }
-                    Effect::Scene(_) | Effect::Saved(..) | Effect::EditorPreview(_) => {
-                        self.reset_preview()
-                    }
+                    Effect::Scene(_)
+                    | Effect::Gameplay
+                    | Effect::Saved(..)
+                    | Effect::EditorPreview(_) => self.reset_preview(),
                     Effect::Screenshot(_, pose) => {
                         self.control("screenshot_done", id);
                         if let Some(pose) = pose {
@@ -2734,7 +2754,7 @@ impl Studio {
                 }
             }
             Effect::BackgroundCharacter => {}
-            Effect::Scene(_) | Effect::Saved(..) | Effect::Outfit => {
+            Effect::Scene(_) | Effect::Gameplay | Effect::Saved(..) | Effect::Outfit => {
                 self.clear_pose_editor();
                 if command.action != "saved_pose" {
                     self.selected_pose = None;
@@ -2742,7 +2762,7 @@ impl Studio {
                 self.active = true;
                 self.in_shot = true;
                 self.is_scene = command.action == "scene";
-                self.session = (command.action == "scene").then_some(id);
+                self.session = matches!(command.action, "scene" | "load").then_some(id);
                 self.duration = 0;
                 self.position = 0;
                 self.original = None;
@@ -3158,6 +3178,51 @@ fn output_size(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gameplay_preview_uses_the_clip_timeline_and_enables_pose_capture() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut studio, _) = Studio::boot(
+            Desktop {
+                game: folder.path().into(),
+                timing_cache: folder.path().into(),
+            },
+            Bridge::new(folder.path().into()),
+            &crate::settings::Preferences::default(),
+        );
+        studio.installed = true;
+        studio.paused = false;
+        studio.character = 0;
+        studio.mesh = Studio::default_mesh(0).unwrap().into();
+        let clip = "PC0000_Cloud/Neutral00/N_Idle01_1";
+        assert!(
+            include_str!("../data/gameplay-clips.txt")
+                .lines()
+                .any(|path| path == clip)
+        );
+
+        let _ = studio.action(Action::SelectGameplay(clip));
+        let command = studio.queue.pop_back().unwrap();
+        assert_eq!(command.action, "load");
+        assert_eq!(
+            command.args,
+            format!("{} /Game/Motion/Player/{clip}.N_Idle01_1", studio.mesh)
+        );
+
+        let _ = studio.receive(
+            Request {
+                id: "42".into(),
+                command,
+                sent: Instant::now(),
+            },
+            Ok("0.000000\t2.500000".into()),
+        );
+        studio.queue.clear();
+        assert_eq!(studio.session.as_deref(), Some("42"));
+        assert_eq!(studio.duration, 2500);
+        assert!(!studio.is_scene);
+        assert!(studio.can_save_pose());
+    }
 
     #[test]
     fn changing_tabs_keeps_each_characters_model_and_timeline() {

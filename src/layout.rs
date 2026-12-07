@@ -7,7 +7,7 @@ use super::{
 };
 use iced::{
     Element, Fill, Length,
-    widget::{Row, button, column, container, row, svg, text},
+    widget::{Column, Row, button, column, container, row, svg, text},
 };
 use sk_iced::{
     components::{
@@ -34,6 +34,7 @@ const LIST_HEIGHT: f32 = ROW_HEIGHT * 10.;
 const BROWSER_HEIGHT: f32 = LIST_HEIGHT + 158.;
 const FAVORITE_WIDTH: f32 = 76.;
 const FAVORITE_MINIMUM: f32 = 68.;
+const GAMEPLAY_MINIMUMS: [f32; 3] = [108., 68., FAVORITE_MINIMUM];
 const COLUMN_MINIMUMS: [f32; 4] = [60., 108., 82., FAVORITE_MINIMUM];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,10 +50,13 @@ pub(super) enum LayoutMessage {
     Resize(f32),
     ToggleSettings(SettingsSection),
     ResizeColumn(usize, f32),
+    ResizeGameplayColumn(usize, f32),
     ResizePoseFavorites(f32),
     Page(Page),
     Search(String),
+    GameplayAnimations(bool),
     Sort(SceneColumn),
+    SortGameplay(GameplayColumn),
     SortPose(PoseColumn),
     SavedPoseView(SavedPoseView),
     ToggleFavorite(Favorite),
@@ -105,6 +109,27 @@ impl SceneColumn {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum GameplayColumn {
+    Name,
+    Group,
+    Description,
+    Favorite,
+}
+
+impl GameplayColumn {
+    const ALL: [Self; 4] = [Self::Name, Self::Group, Self::Description, Self::Favorite];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Animation",
+            Self::Group => "Group",
+            Self::Description => "Description",
+            Self::Favorite => "Favorite",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PoseColumn {
     Name,
     Date,
@@ -141,6 +166,68 @@ impl Scene {
             SceneColumn::Favorite => unreachable!(),
         }
     }
+}
+
+fn gameplay_cells(clip: &str) -> (&str, &str) {
+    let (_, relative) = clip.split_once('/').expect("indexed clip character");
+    relative
+        .rsplit_once('/')
+        .expect("indexed clip group and name")
+}
+
+fn gameplay_description(group: &str, name: &str) -> &'static str {
+    let battle = group.starts_with("Battle");
+    let (prefix, action) = name.split_once('_').unwrap_or_default();
+    if !matches!(prefix, "N" | "B") {
+        return "";
+    }
+    let stem = action
+        .split(|c: char| c.is_ascii_digit())
+        .next()
+        .unwrap_or_default();
+    let suffix = action[stem.len()..].trim_start_matches(|c: char| c.is_ascii_digit());
+    match stem {
+        "Idle" if suffix.starts_with("to") => "Idle transition",
+        "Idle" if battle => "Combat idle",
+        "Idle" if group.starts_with("Mount") => "Mounted idle",
+        "Idle" if group.starts_with("Neutral") => "Standing idle",
+        "Idle" => "Idle",
+        "TalkIdle" => "Conversation idle",
+        "WalkF" if battle => "Walk forward in combat",
+        "Walk" => "Walk",
+        "WalkF" => "Walk forward",
+        "WalkB" => "Walk backward",
+        "WalkL" => "Walk left",
+        "WalkR" => "Walk right",
+        "Run" => "Run",
+        "RunF" => "Run forward",
+        "RunB" => "Run backward",
+        "RunL" => "Run left",
+        "RunR" => "Run right",
+        "Dash" => "Dash",
+        "Turn" => "Turn in place",
+        "Jump" => "Jump",
+        "Fall" => "Fall",
+        "Land" => "Land",
+        "NAttack" => "Normal attack",
+        "NAttackJ" => "Aerial normal attack",
+        "MagAttack" => "Cast offensive magic",
+        "MagCure" => "Cast healing magic",
+        "MagSummon" => "Summon",
+        "Guard" => "Guard",
+        "Avoid" => "Dodge",
+        "DmgF" => "Front hit reaction",
+        "DmgB" => "Rear hit reaction",
+        "Dmg" => "Hit reaction",
+        _ => "",
+    }
+}
+
+fn character_gameplay_clips(character: &str) -> Vec<&'static str> {
+    include_str!("../data/gameplay-clips.txt")
+        .lines()
+        .filter(|path| path.split_once('_').is_some_and(|(id, _)| id == character))
+        .collect()
 }
 
 fn character_scenes(character: &str) -> Vec<Scene> {
@@ -268,6 +355,11 @@ pub(super) struct Layout {
     page: Page,
     width: f32,
     search: String,
+    gameplay: bool,
+    gameplay_clips: Vec<&'static str>,
+    gameplay_sort: GameplayColumn,
+    gameplay_descending: bool,
+    gameplay_widths: [f32; 3],
     selected: &'static str,
     sort: SceneColumn,
     descending: bool,
@@ -317,6 +409,11 @@ impl Layout {
             width,
             settings_open: [true; 3],
             search: String::new(),
+            gameplay: false,
+            gameplay_clips: character_gameplay_clips("PC0002"),
+            gameplay_sort: GameplayColumn::Name,
+            gameplay_descending: false,
+            gameplay_widths: [163., 98., FAVORITE_WIDTH],
             selected: "",
             sort: SceneColumn::Chapter,
             descending: false,
@@ -339,6 +436,7 @@ impl Layout {
 
     pub(super) fn set_character(&mut self, id: &str) {
         self.scenes = character_scenes(id);
+        self.gameplay_clips = character_gameplay_clips(id);
         self.refresh();
         self.selected = "";
     }
@@ -357,6 +455,51 @@ impl Layout {
             .split_whitespace()
             .map(str::to_lowercase)
             .collect();
+        if self.gameplay {
+            self.visible = self
+                .gameplay_clips
+                .iter()
+                .enumerate()
+                .filter_map(|(index, clip)| {
+                    let path = clip.to_ascii_lowercase();
+                    let (group, name) = gameplay_cells(clip);
+                    let description = gameplay_description(group, name).to_ascii_lowercase();
+                    words
+                        .iter()
+                        .all(|word| {
+                            path.contains(word)
+                                || description.contains(word)
+                                || (word == "combat" && group.starts_with("Battle"))
+                        })
+                        .then_some(index)
+                })
+                .collect();
+            self.visible.sort_by(|&a, &b| {
+                let (left, right) = (self.gameplay_clips[a], self.gameplay_clips[b]);
+                let (left_group, left_name) = gameplay_cells(left);
+                let (right_group, right_name) = gameplay_cells(right);
+                let order = match self.gameplay_sort {
+                    GameplayColumn::Name => left_name.cmp(right_name),
+                    GameplayColumn::Group => left_group.cmp(right_group),
+                    GameplayColumn::Description => gameplay_description(left_group, left_name)
+                        .cmp(gameplay_description(right_group, right_name)),
+                    GameplayColumn::Favorite => self
+                        .favorites
+                        .contains("animations", left)
+                        .cmp(&self.favorites.contains("animations", right)),
+                };
+                let order = if self.gameplay_descending {
+                    order.reverse()
+                } else {
+                    order
+                };
+                order
+                    .then_with(|| left_name.cmp(right_name))
+                    .then_with(|| left.cmp(right))
+            });
+            self.list_revision += 1;
+            return;
+        }
         self.visible = self
             .scenes
             .iter()
@@ -402,9 +545,21 @@ impl Layout {
                 self.column_widths = fitted_columns(self.column_widths, self.width);
                 self.column_widths[index] = width;
             }
+            LayoutMessage::ResizeGameplayColumn(index, width) => {
+                let (minimums, budget) = gameplay_columns(self.width);
+                self.gameplay_widths = fitted_widths(self.gameplay_widths, minimums, budget);
+                self.gameplay_widths[index] = width;
+            }
             LayoutMessage::ResizePoseFavorites(width) => self.pose_favorite_width = width,
             LayoutMessage::Page(page) => self.page = page,
             LayoutMessage::SavedPoseView(view) => self.saved_pose_view = view,
+            LayoutMessage::GameplayAnimations(gameplay) => {
+                if self.gameplay != gameplay {
+                    self.gameplay = gameplay;
+                    self.search.clear();
+                    self.refresh();
+                }
+            }
             LayoutMessage::Search(value) => {
                 self.search = value;
                 self.refresh();
@@ -418,6 +573,15 @@ impl Layout {
                 self.sort = column;
                 self.refresh();
             }
+            LayoutMessage::SortGameplay(column) => {
+                self.gameplay_descending = if self.gameplay_sort == column {
+                    !self.gameplay_descending
+                } else {
+                    column == GameplayColumn::Favorite
+                };
+                self.gameplay_sort = column;
+                self.refresh();
+            }
             LayoutMessage::SortPose(column) => {
                 self.pose_descending = if self.pose_sort == column {
                     !self.pose_descending
@@ -428,7 +592,9 @@ impl Layout {
             }
             LayoutMessage::ToggleFavorite(favorite) => {
                 self.favorites.toggle(&Favorites::path()?, &favorite)?;
-                if self.sort == SceneColumn::Favorite {
+                if (self.gameplay && self.gameplay_sort == GameplayColumn::Favorite)
+                    || (!self.gameplay && self.sort == SceneColumn::Favorite)
+                {
                     self.refresh();
                 }
             }
@@ -663,10 +829,114 @@ impl Layout {
         studio: &'a Studio,
         list_height: f32,
     ) -> Element<'a, Message> {
+        let source = ui
+            .segmented()
+            .labels(["Cutscenes", "Gameplay"])
+            .selected(usize::from(self.gameplay))
+            .width(176)
+            .feedback(false)
+            .on_select(|index| Message::Layout(LayoutMessage::GameplayAnimations(index == 1)))
+            .build();
+        let placeholder = if self.gameplay {
+            "Search gameplay"
+        } else {
+            "Search cutscenes"
+        };
         let search = ui
-            .text_input("Search cutscenes", &self.search)
+            .text_input(placeholder, &self.search)
+            .width(Fill)
             .on_input(|value| Message::Layout(LayoutMessage::Search(value)))
             .build();
+        let table = if self.gameplay {
+            self.gameplay_table(ui, studio, list_height)
+        } else {
+            self.cutscene_table(ui, studio, list_height)
+        };
+        let filters = row![source, search].spacing(6).align_y(iced::Center);
+        self.animation_transport(ui, studio, column![filters, table].spacing(6))
+    }
+
+    fn gameplay_table<'a>(
+        &'a self,
+        ui: UiContext,
+        studio: &'a Studio,
+        list_height: f32,
+    ) -> Element<'a, Message> {
+        let (minimums, budget) = gameplay_columns(self.width);
+        let widths = fitted_widths(self.gameplay_widths, minimums, budget);
+        let header = animation_header(
+            ui,
+            GameplayColumn::ALL.map(|column| {
+                let resize = match column {
+                    GameplayColumn::Name => Some((0, false)),
+                    GameplayColumn::Group => Some((1, false)),
+                    GameplayColumn::Description => None,
+                    GameplayColumn::Favorite => Some((2, true)),
+                };
+                (column.label(), resize, column == self.gameplay_sort)
+            }),
+            widths,
+            minimums,
+            budget,
+            self.gameplay_descending,
+            LayoutMessage::ResizeGameplayColumn,
+            |index| LayoutMessage::SortGameplay(GameplayColumn::ALL[index]),
+        );
+        let rows = VirtualList::new(
+            ui.appearance,
+            self.visible.len(),
+            self.list_revision,
+            move |index| {
+                let clip = self.gameplay_clips[self.visible[index]];
+                let (group, name) = gameplay_cells(clip);
+                let cells = row![
+                    container(list_text(name))
+                        .width(widths[0])
+                        .padding([0, 4])
+                        .clip(true),
+                    container(list_text(group))
+                        .width(widths[1])
+                        .padding([0, 4])
+                        .clip(true),
+                    container(list_text(gameplay_description(group, name)))
+                        .width(Fill)
+                        .padding([0, 4])
+                        .clip(true),
+                    favorite_button(ui, &self.favorites, Favorite::Animation(clip), widths[2]),
+                ]
+                .width(Fill)
+                .align_y(iced::Center)
+                .spacing(4);
+                striped_row(
+                    ui,
+                    cells,
+                    index,
+                    self.alternating_rows,
+                    self.selected == clip,
+                    (studio.installed && !studio.paused && !studio.busy())
+                        .then_some(Message::Action(Action::SelectGameplay(clip))),
+                )
+            },
+        )
+        .row_height(ROW_HEIGHT)
+        .build();
+        let results: Element<'_, _> = if self.visible.is_empty() {
+            container(text("No matching gameplay animations."))
+                .padding(10)
+                .height(list_height)
+                .into()
+        } else {
+            container(rows).height(list_height).width(Fill).into()
+        };
+        DataTable::new(header, results).width(Fill).build().into()
+    }
+
+    fn cutscene_table<'a>(
+        &'a self,
+        ui: UiContext,
+        studio: &'a Studio,
+        list_height: f32,
+    ) -> Element<'a, Message> {
         // Reserve room for the rightmost text column, table padding, and the list rail.
         let (min_widths, budget) = column_budget(self.width);
         let widths = fitted_columns(self.column_widths, self.width);
@@ -677,63 +947,25 @@ impl Layout {
         };
         let width =
             move |index| width_index(index).map_or(Fill, |slot| Length::Fixed(widths[slot]));
-        let header = Row::with_children(SceneColumn::ALL.into_iter().enumerate().map(
-            |(index, column)| {
-                let indicator = if column == self.sort {
-                    if self.descending { " ▾" } else { " ▴" }
-                } else {
-                    ""
+        let header = animation_header(
+            ui,
+            SceneColumn::ALL.map(|column| {
+                let resize = match column {
+                    SceneColumn::Chapter => Some((0, false)),
+                    SceneColumn::Name => Some((1, false)),
+                    SceneColumn::Region => Some((2, false)),
+                    SceneColumn::Description => None,
+                    SceneColumn::Favorite => Some((3, true)),
                 };
-                let label = container(list_text(format!("{}{indicator}", column.label())))
-                    .width(Fill)
-                    .padding([2, 4])
-                    .clip(true);
-                if let Some(slot) = width_index(index) {
-                    let others = widths.iter().sum::<f32>() - widths[slot];
-                    let maximum = (budget - others).max(min_widths[slot]);
-                    let leading = column == SceneColumn::Favorite;
-                    let divider = ColumnResize::new(ui.appearance, widths[slot])
-                        .leading(leading)
-                        .limits(min_widths[slot], maximum)
-                        .on_resize(move |value| {
-                            Message::Layout(LayoutMessage::ResizeColumn(slot, value))
-                        })
-                        .build();
-                    let cells = if leading {
-                        row![divider, label]
-                    } else {
-                        row![label, divider]
-                    };
-                    cells
-                        .width(width(index))
-                        .align_y(iced::Alignment::Center)
-                        .into()
-                } else {
-                    label.into()
-                }
-            },
-        ))
-        .width(Fill)
-        .height(26)
-        .align_y(iced::Alignment::Center)
-        .spacing(4)
-        .padding(iced::Padding {
-            left: 6.,
-            right: 22.,
-            ..Default::default()
-        });
-
-        // FileBeholder uses the same header wrapper to separate resize hits from sort clicks.
-        let header = TableHeader::new(ui.appearance, header)
-            .columns([
-                HeaderResize::Trailing(6.),
-                HeaderResize::Trailing(6.),
-                HeaderResize::Trailing(6.),
-                HeaderResize::None,
-                HeaderResize::Leading(6.),
-            ])
-            .on_sort(|index| Message::Layout(LayoutMessage::Sort(SceneColumn::ALL[index])))
-            .build();
+                (column.label(), resize, column == self.sort)
+            }),
+            widths,
+            min_widths,
+            budget,
+            self.descending,
+            LayoutMessage::ResizeColumn,
+            |index| LayoutMessage::Sort(SceneColumn::ALL[index]),
+        );
         let items = VirtualList::new(
             ui.appearance,
             self.visible.len(),
@@ -779,8 +1011,15 @@ impl Layout {
         } else {
             container(items).height(list_height).width(Fill).into()
         };
-        let table = DataTable::new(header, results).width(Fill).build();
+        DataTable::new(header, results).width(Fill).build().into()
+    }
 
+    fn animation_transport<'a>(
+        &'a self,
+        ui: UiContext,
+        studio: &'a Studio,
+        mut content: Column<'a, Message>,
+    ) -> Element<'a, Message> {
         let busy = studio.busy();
         let timeline = studio.active && studio.duration > 0 && !busy;
         let position = studio.displayed_position();
@@ -818,7 +1057,7 @@ impl Layout {
         ]
         .spacing(8)
         .align_y(iced::Alignment::Center);
-        let mut content = column![search, table, transport, slider].spacing(6);
+        content = content.push(transport).push(slider);
         if !studio.jumps.is_empty() && studio.duration > 0 {
             let mut markers = Row::new().height(9).width(Fill);
             let mut previous = 0;
@@ -2484,6 +2723,65 @@ fn icon_button(
         .build()
 }
 
+fn animation_header<const N: usize, const M: usize>(
+    ui: UiContext,
+    columns: [(&'static str, Option<(usize, bool)>, bool); N],
+    widths: [f32; M],
+    minimums: [f32; M],
+    budget: f32,
+    descending: bool,
+    resize: fn(usize, f32) -> LayoutMessage,
+    sort: impl Fn(usize) -> LayoutMessage + 'static,
+) -> Element<'static, Message> {
+    let total = widths.iter().sum::<f32>();
+    let header = Row::with_children(columns.map(|(name, divider, sorted)| {
+        let indicator = match (sorted, descending) {
+            (true, true) => " ▾",
+            (true, false) => " ▴",
+            _ => "",
+        };
+        let label = container(list_text(format!("{name}{indicator}")))
+            .width(Fill)
+            .padding([2, 4])
+            .clip(true);
+        let Some((slot, leading)) = divider else {
+            return label.into();
+        };
+        let divider = ColumnResize::new(ui.appearance, widths[slot])
+            .leading(leading)
+            .limits(
+                minimums[slot],
+                (budget - total + widths[slot]).max(minimums[slot]),
+            )
+            .on_resize(move |value| Message::Layout(resize(slot, value)))
+            .build();
+        let cells = if leading {
+            row![divider, label]
+        } else {
+            row![label, divider]
+        };
+        cells.width(widths[slot]).align_y(iced::Center).into()
+    }))
+    .width(Fill)
+    .height(26)
+    .align_y(iced::Center)
+    .spacing(4)
+    .padding(iced::Padding {
+        left: 6.,
+        right: 22.,
+        ..Default::default()
+    });
+
+    TableHeader::new(ui.appearance, header)
+        .columns(columns.map(|(_, divider, _)| match divider {
+            Some((_, true)) => HeaderResize::Leading(6.),
+            Some((_, false)) => HeaderResize::Trailing(6.),
+            None => HeaderResize::None,
+        }))
+        .on_sort(move |index| Message::Layout(sort(index)))
+        .build()
+}
+
 fn column_budget(width: f32) -> ([f32; 4], f32) {
     let minimum_total: f32 = COLUMN_MINIMUMS.iter().sum();
     let reserve = (width - minimum_total).clamp(132., 224.);
@@ -2494,7 +2792,19 @@ fn column_budget(width: f32) -> ([f32; 4], f32) {
 
 fn fitted_columns(preferred: [f32; 4], width: f32) -> [f32; 4] {
     let (minimums, budget) = column_budget(width);
-    let preferred = std::array::from_fn::<_, 4, _>(|index| preferred[index].max(minimums[index]));
+    fitted_widths(preferred, minimums, budget)
+}
+
+fn gameplay_columns(width: f32) -> ([f32; 3], f32) {
+    // Leave room for Description, table padding, and the list rail.
+    let budget = (width - 150.).max(0.);
+    let minimum_total = GAMEPLAY_MINIMUMS.iter().sum::<f32>();
+    let scale = (budget / minimum_total).min(1.);
+    (GAMEPLAY_MINIMUMS.map(|minimum| minimum * scale), budget)
+}
+
+fn fitted_widths<const N: usize>(preferred: [f32; N], minimums: [f32; N], budget: f32) -> [f32; N] {
+    let preferred = std::array::from_fn::<_, N, _>(|index| preferred[index].max(minimums[index]));
     let extra: f32 = preferred.iter().zip(minimums).map(|(w, min)| w - min).sum();
     let available = (budget - minimums.iter().sum::<f32>()).max(0.);
     let scale = if extra > available {
@@ -2528,6 +2838,73 @@ mod tests {
         let favorites = Favorites::read(&path).unwrap();
         assert!(!favorites.contains("animations", "EV_COMON_001"));
         assert!(favorites.contains("saved_poses", "EV_COMON_001"));
+    }
+
+    #[test]
+    fn gameplay_descriptions_use_group_context_and_skip_ambiguous_abilities() {
+        let mut layout = Layout::new(620.);
+        layout.gameplay_clips = vec![
+            "PC0000_Cloud/Neutral00/N_Idle01_1",
+            "PC0000_Cloud/Battle00/B_Idle01_1",
+            "PC0000_Cloud/Battle00/B_Ability01_0",
+            "PC0000_Cloud/Battle00/B_WalkF01_1",
+        ];
+        assert_eq!(
+            gameplay_description("Neutral00", "N_Idle01_1"),
+            "Standing idle"
+        );
+        assert_eq!(
+            gameplay_description("Battle00", "B_Idle01_1"),
+            "Combat idle"
+        );
+        assert_eq!(gameplay_description("Battle00", "B_Ability01_0"), "");
+        layout
+            .update(LayoutMessage::GameplayAnimations(true))
+            .unwrap();
+        layout
+            .update(LayoutMessage::SortGameplay(GameplayColumn::Description))
+            .unwrap();
+        assert_eq!(layout.visible, [2, 1, 0, 3]);
+        layout
+            .update(LayoutMessage::Search("combat forward".into()))
+            .unwrap();
+        assert_eq!(layout.visible, [3]);
+    }
+
+    #[test]
+    fn gameplay_sort_uses_displayed_columns_and_keeps_cutscene_sort() {
+        let mut layout = Layout::new(620.);
+        layout.gameplay_clips = vec![
+            "PC0000_Cloud/Battle00/B_Idle",
+            "PC0000_Cloud/Neutral00/A_Idle",
+            "PC0000_Cloud/Battle01/C_Attack",
+        ];
+        layout.favorites = Favorites::default();
+        layout
+            .favorites
+            .0
+            .entry("animations".into())
+            .or_default()
+            .insert(layout.gameplay_clips[2].into());
+
+        layout
+            .update(LayoutMessage::GameplayAnimations(true))
+            .unwrap();
+        assert_eq!(layout.visible, [1, 0, 2]);
+        layout
+            .update(LayoutMessage::SortGameplay(GameplayColumn::Group))
+            .unwrap();
+        assert_eq!(layout.visible, [0, 2, 1]);
+        layout
+            .update(LayoutMessage::SortGameplay(GameplayColumn::Group))
+            .unwrap();
+        assert_eq!(layout.visible, [1, 2, 0]);
+        layout
+            .update(LayoutMessage::SortGameplay(GameplayColumn::Favorite))
+            .unwrap();
+        assert_eq!(layout.visible, [2, 1, 0]);
+        assert_eq!(layout.sort, SceneColumn::Chapter);
+        assert!(!layout.descending);
     }
 
     #[test]
