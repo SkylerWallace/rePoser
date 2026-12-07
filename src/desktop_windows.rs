@@ -11,15 +11,17 @@ use std::{
 use walkdir::WalkDir;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+    Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE},
     System::{
         Diagnostics::ToolHelp::*,
-        Threading::{
-            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
-            QueryFullProcessImageNameW, TerminateProcess,
+        Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW},
+    },
+    UI::{
+        Shell::{FOLDERID_Documents, SHGetKnownFolderPath},
+        WindowsAndMessaging::{
+            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
         },
     },
-    UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath},
 };
 
 pub fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
@@ -89,88 +91,108 @@ pub fn game_processes(include_launcher: bool) -> io::Result<Vec<u32>> {
     }
 }
 
-pub fn game_running_at(root: &Path) -> io::Result<bool> {
-    game_process_running_at(root, true)
-}
-
 pub fn game_active_at(root: &Path) -> io::Result<bool> {
-    game_process_running_at(root, false)
+    Ok(!game_pids_at(root)?.is_empty())
 }
 
-fn game_process_running_at(root: &Path, include_launcher: bool) -> io::Result<bool> {
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-    Ok(game_processes(include_launcher)?.into_iter().any(|pid| {
-        let path = unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
-            if handle.is_null() {
-                return include_launcher;
-            }
-            let mut path = vec![0; 32768];
-            let mut len = path.len() as u32;
-            let status = QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut len);
-            CloseHandle(handle);
-            if status == 0 {
-                return include_launcher;
-            }
-            PathBuf::from(OsString::from_wide(&path[..len as usize]))
-        };
-        let path = path.canonicalize().unwrap_or(path);
-        path.ancestors().any(|parent| {
-            parent
-                .to_string_lossy()
-                .eq_ignore_ascii_case(&root.to_string_lossy())
-        })
-    }))
-}
-
-pub fn force_close_game_at(root: &Path) -> io::Result<()> {
-    let root = root.canonicalize()?;
-    for pid in game_processes(true)? {
-        unsafe {
-            let handle = OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
-                0,
-                pid,
-            );
-            if handle.is_null() {
-                let error = io::Error::last_os_error();
-                if error.raw_os_error() == Some(87) {
-                    continue;
+fn game_pids_at(root: &Path) -> io::Result<Vec<u32>> {
+    let exe = root
+        .join(crate::installation::BIN)
+        .join("ff7rebirth_.exe")
+        .canonicalize()?;
+    Ok(game_processes(false)?
+        .into_iter()
+        .filter(|&pid| {
+            let path = unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if handle.is_null() {
+                    return false;
                 }
-                return Err(error);
-            }
-            let result = (|| {
                 let mut path = vec![0; 32768];
                 let mut len = path.len() as u32;
-                if QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut len) == 0 {
-                    return Err(io::Error::last_os_error());
+                let status = QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut len);
+                CloseHandle(handle);
+                if status == 0 {
+                    return false;
                 }
-                let path = PathBuf::from(OsString::from_wide(&path[..len as usize]));
-                let path = path.canonicalize().unwrap_or(path);
-                if path.ancestors().any(|parent| {
-                    parent
-                        .to_string_lossy()
-                        .eq_ignore_ascii_case(&root.to_string_lossy())
-                }) && TerminateProcess(handle, 1) == 0
-                {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            })();
-            CloseHandle(handle);
-            result?;
+                PathBuf::from(OsString::from_wide(&path[..len as usize]))
+            };
+            path.canonicalize().is_ok_and(|path| {
+                path.to_string_lossy()
+                    .eq_ignore_ascii_case(&exe.to_string_lossy())
+            })
+        })
+        .collect())
+}
+
+fn game_windows(pids: &[u32]) -> Vec<HWND> {
+    struct Search<'a> {
+        pids: &'a [u32],
+        windows: Vec<HWND>,
+    }
+    unsafe extern "system" fn collect(hwnd: HWND, context: isize) -> i32 {
+        let search = unsafe { &mut *(context as *mut Search<'_>) };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if search.pids.contains(&pid) && unsafe { IsWindowVisible(hwnd) } != 0 {
+            search.windows.push(hwnd);
+        }
+        1
+    }
+    let mut search = Search {
+        pids,
+        windows: Vec::new(),
+    };
+    unsafe { EnumWindows(Some(collect), &mut search as *mut Search<'_> as isize) };
+    search.windows
+}
+
+pub fn close_game_at(root: &Path) -> io::Result<()> {
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+    let pids = game_pids_at(root)?;
+    if pids.is_empty() {
+        return Ok(());
+    }
+    let windows = game_windows(&pids);
+    if windows.is_empty() {
+        return Err(io::Error::other(
+            "Rebirth is still starting. Try again once its window opens.",
+        ));
+    }
+    for window in windows {
+        if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } == 0 {
+            return Err(io::Error::last_os_error());
         }
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while game_running_at(&root)? {
-        if std::time::Instant::now() >= deadline {
-            return Err(io::Error::other(
-                "Rebirth did not exit. Close it before installing the bridge.",
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while game_active_at(root)? {
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Rebirth did not close. Finish exiting the game, then retry setup.",
             ));
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(250));
     }
     Ok(())
+}
+
+pub fn wait_for_game_window(root: &Path, deadline: std::time::Instant) -> io::Result<()> {
+    loop {
+        if !game_windows(&game_pids_at(root)?).is_empty() {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "Rebirth did not open a window.",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
 }
 
 pub fn game_running() -> bool {

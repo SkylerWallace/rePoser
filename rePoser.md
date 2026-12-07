@@ -1,6 +1,6 @@
 # rePoser guide
 
-Run `Launch-rePoser.cmd` or open `rePoser.exe`. rePoser can preview from the Rebirth title screen after you install its UE4SS bridge. Pass `--game-root "path to FINAL FANTASY VII REBIRTH"` for a different installation.
+Run `Launch-rePoser.cmd` or open `rePoser.exe`. Choose the setup action shown for your Rebirth installation. rePoser will start or attach to the game and restart it if the existing UE4SS needs its bridge. Pass `--game-root "path to FINAL FANTASY VII REBIRTH"` for a different installation.
 
 Open rePoser once to register its executable with the bridge. Press **Ctrl+Alt+F10** in Rebirth to launch rePoser or restore its window. Restart Rebirth after updating the bridge.
 

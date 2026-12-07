@@ -236,8 +236,7 @@ pub struct Studio {
 }
 
 impl Studio {
-    pub fn boot(desktop: Desktop) -> (Self, Task<Message>) {
-        let bridge = Bridge::new(&desktop.game);
+    pub fn boot(desktop: Desktop, bridge: Bridge) -> (Self, Task<Message>) {
         let installed = bridge.installed();
         let folder = bridge.folder().to_owned();
         let (output_folder, legacy_pose_folders) = match desktop::documents_folder() {

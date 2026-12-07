@@ -17,78 +17,39 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Dependency {
-    Ue4ss,
-    Ue4ss1005Fix,
-    Bridge,
-}
-
-impl Dependency {
-    fn description(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Ue4ss => ("Rebirth UE4SS", "Required for live posing and capture."),
-            Self::Ue4ss1005Fix => (
-                "UE4SS 1.005 compatibility fix",
-                "Install the fix over RE-UE4SS FF7R, or use the 1.005 Compatible loader. Then recheck.",
-            ),
-            Self::Bridge => (
-                "rePoser bridge",
-                "Install the rePoser scripts into your existing UE4SS setup.",
-            ),
-        }
-    }
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Job {
+    Initial,
+    Browse,
+    SetPath,
+    Connect,
+    AutoAttach,
 }
 
 #[derive(Debug, Clone)]
 pub(super) enum SetupMessage {
-    Recheck,
+    Run(Job),
+    EditPath(String),
     PollGame,
-    Browse,
-    Download(Dependency),
-    InstallArchive,
-    Done(Job, Result<Option<Detected>, String>),
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Job {
-    Initial,
-    Probe,
-    Browse,
-    Open,
-    OpenFix,
-    InstallBridge,
-    RestartForBridge,
-    InstallArchive,
+    Done(Job, Result<Detected, String>),
 }
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Detected {
-    pub game: Option<PathBuf>,
-    pub loader: bool,
-    pub needs_1005_fix: bool,
-    pub bridge: bool,
-    pub running: bool,
-    pub active: bool,
+    game: Option<PathBuf>,
+    active: bool,
+    bridge: Option<crate::bridge::Bridge>,
+    existing_ue4ss: bool,
+    bridge_added: bool,
 }
 
 impl Detected {
-    fn core_ready(&self) -> bool {
-        self.game.is_some() && self.loader && !self.needs_1005_fix && self.bridge
+    fn needs_bridge(&self) -> bool {
+        self.existing_ue4ss && !self.bridge_added
     }
 
-    fn missing(&self) -> Vec<Dependency> {
-        let mut missing = Vec::new();
-        if self.game.is_some() {
-            if !self.loader {
-                missing.push(Dependency::Ue4ss);
-            } else if self.needs_1005_fix {
-                missing.push(Dependency::Ue4ss1005Fix);
-            } else if !self.bridge {
-                missing.push(Dependency::Bridge);
-            }
-        }
-        missing
+    fn ready(&self) -> bool {
+        self.active && self.bridge.is_some()
     }
 }
 
@@ -103,8 +64,10 @@ impl App {
         let mut setup = Setup {
             resources,
             explicit_game: game,
+            path_draft: None,
             detected: Detected::default(),
             working: false,
+            auto_attach_attempted: false,
             notice: String::new(),
         };
         let task = setup.start(Job::Initial);
@@ -158,10 +121,7 @@ impl App {
             Message::CloseWindow(id) if !self.setup.working => iced::window::close(id),
             Message::Setup(message) => {
                 let task = self.setup.update(message);
-                if !self.setup.working
-                    && self.setup.detected.core_ready()
-                    && self.setup.detected.active
-                {
+                if !self.setup.working && self.setup.detected.ready() {
                     self.enter()
                 } else {
                     task
@@ -176,7 +136,7 @@ impl App {
             || iced::window::close_requests().map(Message::CloseWindow),
             |studio| studio.subscription(),
         );
-        if self.setup.detected.core_ready() && !self.setup.working {
+        if self.setup.detected.game.is_some() && !self.setup.working {
             Subscription::batch([
                 current,
                 iced::time::every(std::time::Duration::from_millis(500))
@@ -208,11 +168,8 @@ impl App {
                 }
             });
         let desktop = Desktop { game, timing_cache };
-        let launcher = installation::configure_launcher(&desktop.game);
-        let (mut studio, task) = Studio::boot(desktop);
-        if let Err(error) = launcher {
-            studio.notice = format!("Could not register the in-game rePoser hotkey. {error}");
-        }
+        let bridge = report.bridge.clone().unwrap();
+        let (studio, task) = Studio::boot(desktop, bridge);
         self.studio_generation += 1;
         self.studio = Some(Box::new(studio));
         self.scope_studio_task(task)
@@ -222,8 +179,10 @@ impl App {
 struct Setup {
     resources: PathBuf,
     explicit_game: Option<PathBuf>,
+    path_draft: Option<String>,
     detected: Detected,
     working: bool,
+    auto_attach_attempted: bool,
     notice: String,
 }
 
@@ -231,22 +190,57 @@ impl Setup {
     fn start(&mut self, job: Job) -> Task<Message> {
         self.working = true;
         self.notice = match job {
-            Job::Initial | Job::Probe => "Checking your installation…",
+            Job::Connect if self.detected.needs_bridge() => {
+                "Installing the bridge, starting Rebirth, and connecting…"
+            }
+            Job::Connect | Job::AutoAttach => "Connecting to Rebirth…",
             Job::Browse => "Waiting for game folder selection…",
-            Job::Open | Job::OpenFix => "Opening the official download page…",
-            Job::RestartForBridge => "Closing Rebirth, updating the bridge, and relaunching…",
-            Job::InstallBridge | Job::InstallArchive => "Waiting for the installer to finish…",
+            Job::SetPath => "Checking the game directory…",
+            _ => "Looking for Rebirth…",
         }
         .into();
         let home = self.resources.parent().unwrap().to_path_buf();
-        let preferred = self.explicit_game.clone();
+        let path_draft = self.path_draft.clone();
+        let preferred = if matches!(job, Job::AutoAttach) {
+            self.detected.game.clone()
+        } else {
+            self.explicit_game.clone()
+        };
         desktop::worker(
             move || {
-                (
-                    job,
-                    installation::run(job, &home, preferred.as_deref())
-                        .map_err(|error| error.to_string()),
-                )
+                let result = (|| -> io::Result<Detected> {
+                    let game = if matches!(job, Job::SetPath) {
+                        let entered = path_draft.as_deref().unwrap_or("").trim();
+                        let path = PathBuf::from(entered);
+                        installation::save_game_root(&home, &path)?;
+                        Some(path)
+                    } else {
+                        installation::detect(
+                            &home,
+                            preferred.as_deref(),
+                            matches!(job, Job::Browse),
+                        )?
+                    };
+                    let mut report = Detected {
+                        game,
+                        ..Detected::default()
+                    };
+                    if let Some(game) = &report.game {
+                        if matches!(job, Job::Connect) {
+                            report.bridge = Some(installation::connect(&home, game)?);
+                        } else if matches!(job, Job::AutoAttach) {
+                            report.bridge = Some(installation::attach_running(&home, game)?);
+                        } else if desktop::game_active_at(game)? {
+                            report.bridge = crate::standalone::connected(&home, game)?;
+                        }
+                        report.active = desktop::game_active_at(game)?;
+                        report.existing_ue4ss =
+                            crate::standalone::existing_mods(&home, game)?.is_some();
+                        report.bridge_added = crate::standalone::has_existing_bridge(&home, game)?;
+                    }
+                    Ok(report)
+                })();
+                (job, result.map_err(|error| error.to_string()))
             },
             |(job, result)| Message::Setup(SetupMessage::Done(job, result)),
         )
@@ -254,29 +248,45 @@ impl Setup {
 
     fn update(&mut self, message: SetupMessage) -> Task<Message> {
         match message {
-            SetupMessage::Done(job, result) => self.finish(job, result),
-            _ if self.working => return Task::none(),
+            SetupMessage::Done(job, result) => {
+                self.working = false;
+                self.notice.clear();
+                match result {
+                    Ok(report) => {
+                        self.detected = report;
+                        if matches!(job, Job::Browse | Job::SetPath) {
+                            self.explicit_game = self.detected.game.clone();
+                            self.auto_attach_attempted = false;
+                            self.path_draft = None;
+                        }
+                    }
+                    Err(error) => self.notice = error,
+                }
+            }
+            _ if self.working => {}
+            SetupMessage::Run(job) => {
+                if matches!(job, Job::Connect) {
+                    self.auto_attach_attempted = true;
+                }
+                return self.start(job);
+            }
+            SetupMessage::EditPath(value) => {
+                self.path_draft = Some(value.replace('/', "\\"));
+            }
             SetupMessage::PollGame => {
                 self.refresh_active();
             }
-            SetupMessage::Recheck => return self.start(Job::Probe),
-            SetupMessage::Browse => return self.start(Job::Browse),
-            SetupMessage::Download(Dependency::Bridge) => {
-                return self.start(if self.detected.running {
-                    Job::RestartForBridge
-                } else {
-                    Job::InstallBridge
-                });
-            }
-            SetupMessage::Download(Dependency::Ue4ss) => {
-                return self.start(Job::Open);
-            }
-            SetupMessage::Download(Dependency::Ue4ss1005Fix) => {
-                return self.start(Job::OpenFix);
-            }
-            SetupMessage::InstallArchive => {
-                return self.start(Job::InstallArchive);
-            }
+        }
+        if !self.working
+            && self.detected.active
+            && self.detected.bridge.is_none()
+            && self.path_draft.is_none()
+            && !self.auto_attach_attempted
+            && !self.detected.needs_bridge()
+            && (crate::standalone::available() || self.detected.existing_ue4ss)
+        {
+            self.auto_attach_attempted = true;
+            return self.start(Job::AutoAttach);
         }
         Task::none()
     }
@@ -284,29 +294,11 @@ impl Setup {
     fn refresh_active(&mut self) -> Option<bool> {
         let active = desktop::game_active_at(self.detected.game.as_deref()?).ok()?;
         self.detected.active = active;
-        Some(active)
-    }
-
-    fn finish(&mut self, job: Job, result: Result<Option<Detected>, String>) {
-        self.working = false;
-        self.notice.clear();
-        match result {
-            Ok(Some(report)) => {
-                self.detected = report;
-                if self.detected.core_ready()
-                    && !self.detected.active
-                    && let Some(game) = &self.detected.game
-                    && let Err(error) = installation::configure_launcher(game)
-                {
-                    self.notice = format!("Could not register the in-game rePoser hotkey. {error}");
-                }
-                if matches!(job, Job::Browse) {
-                    self.explicit_game = self.detected.game.clone();
-                }
-            }
-            Ok(_) => {}
-            Err(error) => self.notice = error,
+        if !active {
+            self.detected.bridge = None;
+            self.auto_attach_attempted = false;
         }
+        Some(active)
     }
 
     fn view(&self) -> Element<'_, Message> {
@@ -314,88 +306,78 @@ impl Setup {
             Appearance::themed(iced::Font::DEFAULT, palette::from_theme),
             Policy::detect(),
         );
-        let action = |name, message, enabled| {
-            ui.button(name)
-                .enabled(enabled)
-                .on_press(Message::Setup(message))
-                .build()
-        };
-        let game = self
-            .detected
-            .game
-            .as_ref()
-            .map(|path| path.to_string_lossy().replace('/', "\\"));
-        let game_label = game.as_deref().unwrap_or(if self.working {
-            "Checking for Rebirth…"
+        let game = self.detected.game.as_deref();
+        let bundled = crate::standalone::available();
+        let needs_bridge = self.detected.needs_bridge();
+        let mut panel = column![text("Game installation").size(19)].spacing(8);
+        if let Some(game) = game {
+            let label = match (needs_bridge, self.detected.active) {
+                (true, true) => "Install and restart",
+                (true, false) => "Install and launch",
+                (false, true) => "Attach",
+                (false, false) => "Launch game & attach",
+            };
+            let enabled = !self.working
+                && self.path_draft.is_none()
+                && (bundled || self.detected.existing_ue4ss)
+                && (self.detected.active && !needs_bridge || installation::can_launch(game));
+            panel = panel.push(
+                row![
+                    text("FINAL FANTASY VII REBIRTH").size(16).width(Fill),
+                    ui.button(label)
+                        .tone(ButtonTone::Important)
+                        .enabled(enabled)
+                        .on_press(Message::Setup(SetupMessage::Run(Job::Connect)))
+                        .build(),
+                ]
+                .spacing(12)
+                .align_y(iced::Alignment::Center),
+            );
+        }
+        let detected_path = game
+            .map(|path| path.to_string_lossy().replace('/', "\\"))
+            .unwrap_or_default();
+        let path = self.path_draft.as_deref().unwrap_or(&detected_path);
+        let input = ui
+            .text_input("Rebirth installation folder", path)
+            .size(14)
+            .width(Fill);
+        let input = if self.working {
+            input
         } else {
-            "Rebirth was not detected."
-        });
-        let mut content = column![
-            text(super::APP_NAME).size(28),
-            text("Game installation").size(17),
-            text(game_label.to_owned()),
+            input
+                .on_input(|value| Message::Setup(SetupMessage::EditPath(value)))
+                .on_submit(Message::Setup(SetupMessage::Run(Job::SetPath)))
+        };
+        panel = panel.push(
             row![
-                action("Browse for Rebirth…", SetupMessage::Browse, !self.working),
-                action("Recheck", SetupMessage::Recheck, !self.working),
+                input.build(),
+                ui.button("Browse…")
+                    .enabled(!self.working)
+                    .on_press(Message::Setup(SetupMessage::Run(Job::Browse)))
+                    .build(),
             ]
-            .spacing(8),
-        ]
-        .spacing(14);
-        for dependency in self.detected.missing() {
-            let (label, description) = dependency.description();
-            let install_allowed = !self.working
-                && (!self.detected.running
-                    || !matches!(dependency, Dependency::Ue4ss | Dependency::Bridge));
-            let info = column![text(label).size(17), text(description).size(13)]
-                .spacing(4)
-                .width(Fill);
-            let mut actions = row![info].spacing(8).align_y(iced::Alignment::Center);
-            actions = actions.push(
-                ui.button(if dependency == Dependency::Bridge {
-                    if self.detected.running {
-                        "Force-close, install, and relaunch Rebirth"
-                    } else {
-                        "Install bridge"
-                    }
-                } else {
-                    "Download from Nexus"
-                })
-                .tone(ButtonTone::Important)
-                .enabled(!self.working)
-                .on_press(Message::Setup(SetupMessage::Download(dependency)))
-                .build(),
-            );
-            let mut card = column![actions].spacing(8);
-            if matches!(dependency, Dependency::Ue4ss) {
-                card = card.push(column![
-                    text("Download one archive for your Rebirth version.").size(13),
-                    text("1.005 · Main files → UE4SS-Rebirth_FFVII_ReMenu (1.005 Compatible)").size(13),
-                    text("1.004 · Optional files → UE4SS-Rebirth_FFVII_ReMenu (1.004 Compatible)").size(13),
-                    text("1.003 or earlier · Main files → RE-UE4SS FF7R").size(13),
-                    text("Choose Manual download on Nexus. Close Rebirth, then select the ZIP here.").size(13),
-                ].spacing(4));
-                card = card.push(action(
-                    "Install downloaded ZIP…",
-                    SetupMessage::InstallArchive,
-                    install_allowed,
-                ));
-            }
-            content = content.push(Element::from(
-                Panel::new(ui.appearance, card).padding(12).width(Fill),
-            ));
+            .spacing(12)
+            .align_y(iced::Alignment::Center),
+        );
+        if self.path_draft.is_some() && !self.working {
+            panel = panel.push(text("Press Enter to use this folder.").size(13));
         }
-        if self.detected.running && self.detected.missing().contains(&Dependency::Bridge) {
-            content = content.push(
-                text("Save your game first. Updating the bridge will force-close Rebirth.")
-                    .size(13),
-            );
-        } else if self.detected.running && (!self.detected.loader || self.detected.needs_1005_fix) {
-            content = content.push(
-                text("Close Rebirth, then recheck to install the game-side dependencies.").size(13),
-            );
+        if needs_bridge {
+            let description = if self.detected.active {
+                "Save your game first. rePoser will add its bridge to UE4SS and restart Rebirth."
+            } else {
+                "rePoser will add its bridge to the existing UE4SS installation."
+            };
+            panel = panel.push(text(description).size(13));
         }
-        if self.detected.core_ready() && !self.detected.active {
-            content = content.push(text("Waiting for Rebirth…").size(17));
+        let panel: Element<'_, Message> = Panel::new(ui.appearance, panel)
+            .padding(16)
+            .width(Fill)
+            .into();
+        let mut content = column![text(super::APP_NAME).size(28), panel].spacing(16);
+        if !bundled && !self.detected.existing_ue4ss {
+            content = content.push(text("This build has no bundled UE4SS runtime."));
         }
         if !self.notice.is_empty() {
             content = content.push(text(&self.notice).size(13));
@@ -420,7 +402,38 @@ pub(super) fn app_data_dir() -> io::Result<PathBuf> {
     Ok(current)
 }
 
+pub(super) fn prepare_decoder() -> io::Result<()> {
+    use std::io::Write;
+    const DECODER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/oo2core_9_win64.dll"));
+    if DECODER.is_empty() {
+        return Ok(());
+    }
+    let resources = app_data_dir()?.join("resources");
+    fs::create_dir_all(&resources)?;
+    let decoder = resources.join("oo2core_9_win64.dll");
+    let install = |path: &Path, payload: &[u8]| -> io::Result<()> {
+        if fs::read(path).as_deref().ok() != Some(payload) {
+            let mut staged = tempfile::NamedTempFile::new_in(&resources)?;
+            staged.write_all(payload)?;
+            staged.persist(path).map_err(|error| error.error)?;
+        }
+        Ok(())
+    };
+    if crate::standalone::available() {
+        let mut bundle = zip::ZipArchive::new(io::Cursor::new(crate::standalone::bundle()))?;
+        if let Ok(mut entry) = bundle.by_name("VC143/vcruntime140.dll") {
+            let mut payload = Vec::new();
+            io::Read::read_to_end(&mut entry, &mut payload)?;
+            install(&resources.join("vcruntime140.dll"), &payload)?;
+        }
+    }
+    install(&decoder, DECODER)?;
+    oodle_loader::set_decoder_path(decoder);
+    Ok(())
+}
+
 pub(super) fn prepare_resources() -> io::Result<PathBuf> {
+    prepare_decoder()?;
     let resources = app_data_dir()?.join("resources");
     fs::create_dir_all(&resources)?;
     let license = resources.join("retoc.LICENSE");
@@ -434,32 +447,12 @@ pub(super) fn prepare_resources() -> io::Result<PathBuf> {
             include_bytes!("../assets/CascadiaMono.LICENSE"),
         )?;
     }
-    Ok(resources)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn setup_reports_missing_game_side_dependencies() {
-        let vanilla = Detected {
-            game: Some(PathBuf::from("Rebirth")),
-            ..Detected::default()
-        };
-        assert_eq!(vanilla.missing(), [Dependency::Ue4ss]);
-        let studio = Detected {
-            loader: true,
-            bridge: true,
-            ..vanilla
-        };
-        assert!(studio.core_ready());
-        assert_eq!(studio.missing(), []);
-
-        let unpatched = Detected {
-            needs_1005_fix: true,
-            ..studio
-        };
-        assert!(!unpatched.core_ready());
-        assert_eq!(unpatched.missing(), [Dependency::Ue4ss1005Fix]);
+    let decoder_loader_license = resources.join("oodle_loader.LICENSE");
+    if !decoder_loader_license.exists() {
+        fs::write(
+            decoder_loader_license,
+            include_bytes!("../vendor/oodle_loader/LICENSE-MIT"),
+        )?;
     }
+    Ok(resources)
 }

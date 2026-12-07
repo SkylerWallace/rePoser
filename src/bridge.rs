@@ -109,11 +109,12 @@ impl Drop for Lease {
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct Bridge(PathBuf);
 
 impl Bridge {
-    pub fn new(game: &Path) -> Self {
-        Self(game.join(r"End\Binaries\Win64\ue4ss\Mods\RetroFitsPortraitPose\Scripts"))
+    pub fn new(folder: PathBuf) -> Self {
+        Self(folder)
     }
 
     pub fn installed(&self) -> bool {

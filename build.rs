@@ -13,6 +13,24 @@ fn main() {
 
     let target = env::var("TARGET").unwrap();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    println!("cargo:rerun-if-env-changed=REPOSER_UE4SS_BUNDLE");
+    let bundle = out_dir.join("reposer-ue4ss.zip");
+    if let Some(source) = env::var_os("REPOSER_UE4SS_BUNDLE") {
+        let source = PathBuf::from(source);
+        println!("cargo:rerun-if-changed={}", source.display());
+        std::fs::copy(source, bundle).expect("could not embed the UE4SS runtime ZIP");
+    } else {
+        std::fs::write(bundle, []).expect("could not mark this build as unbundled");
+    }
+    println!("cargo:rerun-if-env-changed=REPOSER_OODLE_DLL");
+    let decoder = out_dir.join("oo2core_9_win64.dll");
+    if let Some(source) = env::var_os("REPOSER_OODLE_DLL") {
+        let source = PathBuf::from(source);
+        println!("cargo:rerun-if-changed={}", source.display());
+        std::fs::copy(source, decoder).expect("could not embed the Oodle decoder");
+    } else {
+        std::fs::write(decoder, []).expect("could not mark this build as missing Oodle");
+    }
     let (mut compiler, resource) = match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
         Ok("msvc") => {
             // The full Iced layout can exceed the default main-thread stack.
