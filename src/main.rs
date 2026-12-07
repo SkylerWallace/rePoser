@@ -12,6 +12,7 @@ mod path_input;
 mod pose_editor;
 mod pose_menu;
 mod scene_timing;
+mod settings;
 mod setup;
 mod standalone;
 mod uuu_pose;
@@ -107,8 +108,24 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let icon = image::load_from_memory(include_bytes!("../assets/rePoser.png"))?.into_rgba8();
     let (icon_width, icon_height) = icon.dimensions();
     let icon = iced::window::icon::from_rgba(icon.into_raw(), icon_width, icon_height)?;
+    let (preferences, settings_error) = match settings::Preferences::load() {
+        Ok(preferences) => (preferences, None),
+        Err(error) => (
+            settings::Preferences::default(),
+            Some(format!("Could not read settings. {error}")),
+        ),
+    };
+    let startup_width = preferences.startup_width as f32;
+    let level = preferences.level();
     iced::application(
-        move || setup::App::boot(resources.clone(), game.clone()),
+        move || {
+            setup::App::boot(
+                resources.clone(),
+                game.clone(),
+                preferences.clone(),
+                settings_error.clone(),
+            )
+        },
         setup::App::update,
         setup::App::view,
     )
@@ -116,7 +133,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     .theme(STUDIO_THEME)
     .font(include_bytes!("../assets/CascadiaMono-Regular.ttf").as_slice())
     .window(iced::window::Settings {
-        size: iced::Size::new(STUDIO_WIDTH, 980.),
+        size: iced::Size::new(startup_width, 980.),
+        level,
         min_size: Some(iced::Size::new(MIN_WINDOW_WIDTH, 520.)),
         icon: Some(icon),
         exit_on_close_request: false,
@@ -130,6 +148,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 #[derive(Debug, Clone)]
 enum Message {
     Setup(setup::SetupMessage),
+    Settings(settings::Change),
     StudioTask(u64, Box<Message>),
     Layout(LayoutMessage),
     Mesh(String),

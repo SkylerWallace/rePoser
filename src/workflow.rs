@@ -232,6 +232,7 @@ pub struct Studio {
     last_outfit_probe: Option<Instant>,
     last_status: Instant,
     layout: Layout,
+    confirm_delete: bool,
     pub installed: bool,
     pub character: usize,
     active_character: usize,
@@ -292,7 +293,11 @@ pub struct Studio {
 }
 
 impl Studio {
-    pub fn boot(desktop: Desktop, bridge: Bridge) -> (Self, Task<Message>) {
+    pub fn boot(
+        desktop: Desktop,
+        bridge: Bridge,
+        preferences: &crate::settings::Preferences,
+    ) -> (Self, Task<Message>) {
         let installed = bridge.installed();
         let folder = bridge.folder().to_owned();
         let output_folder = desktop::documents_folder()
@@ -338,7 +343,8 @@ impl Studio {
             auto_outfit: installed,
             last_outfit_probe: None,
             last_status: Instant::now(),
-            layout: Layout::new(),
+            layout: Layout::new(preferences.startup_width as f32),
+            confirm_delete: preferences.confirm_delete,
             installed,
             character: 2,
             active_character: 2,
@@ -401,14 +407,105 @@ impl Studio {
                 "The rePoser UE4SS bridge is missing.".into()
             },
         };
+        studio.apply_preferences(preferences);
         studio.stock_outfits();
-        studio.refresh_saved_folder();
         let task = studio.discover();
         (studio, task)
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
-        self.layout.view(self)
+    pub fn view<'a>(&'a self, settings: &'a crate::settings::Controls) -> Element<'a, Message> {
+        self.layout.view(self, settings)
+    }
+
+    pub fn apply_preferences(&mut self, p: &crate::settings::Preferences) {
+        self.confirm_delete = p.confirm_delete;
+        self.layout.apply_preferences(p);
+        let output = desktop::documents_folder()
+            .map(|documents| documents.join(super::APP_NAME))
+            .unwrap_or_else(|_| self.bridge.folder().to_path_buf());
+        let default_screenshots = output.join("Screenshots");
+        self.screenshot_folder = if p.screenshot_directory.is_empty() {
+            default_screenshots
+        } else {
+            PathBuf::from(&p.screenshot_directory)
+        };
+        let default_poses = output.join("Poses");
+        let saved = PathBuf::from(&p.saved_poses_directory);
+        self.saved_folder = if saved.is_absolute() && saved.is_dir() {
+            saved
+        } else {
+            default_poses
+        };
+        self.saved_folder_draft = self.saved_folder.clone();
+        self.saved_back.clear();
+        self.saved_forward.clear();
+        self.saved_search.clear();
+        self.pose_menu.selected.clear();
+        self.pose_menu.anchor = None;
+        self.saved_selected_directory = None;
+        self.saved_folder_revision = self.saved_folder_revision.wrapping_add(1);
+        self.refresh_saved_folder();
+        self.capture_pose_thumbnail = p.capture_pose_thumbnail;
+        self.scale = p.upscale;
+        self.max_quality = p.max_quality;
+        self.transparent = p.remove_background;
+        for action in [
+            Action::WorldPlacement(p.world_placement),
+            Action::Tracking(p.follow),
+            Action::Physics(p.physics),
+            Action::Wind(p.wind),
+            if p.shop_portrait {
+                Action::ShopPortrait
+            } else {
+                Action::Portrait(p.portrait)
+            },
+            Action::Lighting(p.lighting),
+            Action::ShowFrame(p.show_frame),
+        ] {
+            let _ = self.action(action);
+        }
+    }
+
+    pub fn restore_preferences(&mut self, p: &crate::settings::Preferences) {
+        self.apply_preferences(p);
+        self.notice = "Settings restored to defaults.".into();
+    }
+
+    pub fn alternating_rows(&self) -> bool {
+        self.layout.alternating_rows
+    }
+
+    pub fn set_display_preferences(&mut self, p: &crate::settings::Preferences) {
+        self.confirm_delete = p.confirm_delete;
+        self.layout.alternating_rows = p.alternating_rows;
+    }
+
+    pub fn record_preferences(&self, p: &mut crate::settings::Preferences, saved_folder: bool) {
+        self.layout.record_preferences(p);
+        if saved_folder {
+            p.saved_poses_directory = self.saved_folder.to_string_lossy().into_owned();
+        }
+        p.screenshot_directory = self.screenshot_folder.to_string_lossy().into_owned();
+        p.world_placement = self.world_placement;
+        p.follow = self.tracking;
+        p.capture_pose_thumbnail = self.capture_pose_thumbnail;
+        p.physics = self.physics;
+        p.wind = self.wind;
+        p.portrait = self.portrait;
+        p.shop_portrait = self.shop_portrait;
+        p.lighting = self.lighting;
+        p.upscale = self.scale;
+        p.max_quality = self.max_quality;
+        p.show_frame = self.show_frame;
+        p.remove_background = self.transparent;
+    }
+
+    pub fn saved_directory(&self) -> &std::path::Path {
+        &self.saved_folder
+    }
+
+    pub fn settings_error(&mut self, error: std::io::Error) {
+        self.notice = format!("Could not save settings. {error}");
     }
 
     pub fn busy(&self) -> bool {
@@ -550,6 +647,9 @@ impl Studio {
                             poses: paths,
                             permanent,
                         });
+                        if !self.confirm_delete {
+                            self.confirm_pose_action();
+                        }
                     }
                     (PoseAction::Favorite, [_, ..]) => {
                         let result = if paths.iter().all(|path| self.layout.pose_is_favorite(path))
@@ -780,7 +880,7 @@ impl Studio {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Setup(_) | Message::StudioTask(_, _) => {}
+            Message::Setup(_) | Message::Settings(_) | Message::StudioTask(_, _) => {}
             Message::Layout(message) => {
                 if matches!(
                     &message,
@@ -2404,6 +2504,7 @@ mod tests {
                 timing_cache: folder.path().into(),
             },
             Bridge::new(folder.path().into()),
+            &crate::settings::Preferences::default(),
         );
         let pose = |name: &str| SavedPose {
             name: name.into(),

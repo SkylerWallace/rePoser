@@ -3,6 +3,7 @@ use super::{
     Message, Studio,
     desktop::{self, Desktop},
 };
+use crate::settings::{Change, Controls, Preferences};
 use iced::{
     Element, Fill, Subscription, Task,
     widget::{column, container, row, scrollable, text},
@@ -30,8 +31,35 @@ pub(super) enum Job {
 pub(super) enum SetupMessage {
     Run(Job),
     EditPath(String),
+    EditFuturePath(FutureGame, String),
+    BrowseFuture(FutureGame),
+    FutureFolder(FutureGame, Option<PathBuf>),
     PollGame,
     Done(Job, Result<Detected, String>),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum FutureGame {
+    Remake,
+    Revelations,
+}
+
+impl FutureGame {
+    const ALL: [Self; 2] = [Self::Remake, Self::Revelations];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Remake => "FINAL FANTASY VII REMAKE",
+            Self::Revelations => "FINAL FANTASY VII REVELATIONS",
+        }
+    }
+
+    fn directory(self, p: &mut Preferences) -> &mut String {
+        match self {
+            Self::Remake => &mut p.remake_directory,
+            Self::Revelations => &mut p.revelations_directory,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -57,10 +85,17 @@ pub(super) struct App {
     studio: Option<Box<Studio>>,
     studio_generation: u64,
     setup: Setup,
+    settings: Controls,
+    settings_error: Option<String>,
 }
 
 impl App {
-    pub fn boot(resources: PathBuf, game: Option<PathBuf>) -> (Self, Task<Message>) {
+    pub fn boot(
+        resources: PathBuf,
+        game: Option<PathBuf>,
+        preferences: Preferences,
+        settings_error: Option<String>,
+    ) -> (Self, Task<Message>) {
         let mut setup = Setup {
             resources,
             explicit_game: game,
@@ -76,6 +111,8 @@ impl App {
                 studio: None,
                 studio_generation: 0,
                 setup,
+                settings: Controls::new(preferences),
+                settings_error,
             },
             task,
         )
@@ -83,13 +120,17 @@ impl App {
 
     pub fn view(&self) -> Element<'_, Message> {
         if let Some(studio) = &self.studio {
-            studio.view()
+            studio.view(&self.settings)
         } else {
-            self.setup.view()
+            self.setup
+                .view(&self.settings.preferences, self.settings_error.as_deref())
         }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        if let Message::Settings(change) = message {
+            return self.change_settings(change);
+        }
         if self.studio.is_some() {
             if matches!(
                 message,
@@ -114,11 +155,70 @@ impl App {
                 }
                 message => message,
             };
-            let task = self.studio.as_mut().unwrap().update(message);
+            let save = matches!(
+                message,
+                Message::Layout(
+                    crate::layout::LayoutMessage::Sort(_)
+                        | crate::layout::LayoutMessage::SortPose(_)
+                ) | Message::Action(
+                    crate::workflow::Action::NavigateSaved(_)
+                        | crate::workflow::Action::WorldPlacement(_)
+                        | crate::workflow::Action::Tracking(_)
+                        | crate::workflow::Action::CapturePoseThumbnail(_)
+                        | crate::workflow::Action::Physics(_)
+                        | crate::workflow::Action::Wind(_)
+                        | crate::workflow::Action::Portrait(_)
+                        | crate::workflow::Action::ShopPortrait
+                        | crate::workflow::Action::Lighting(_)
+                        | crate::workflow::Action::Scale(_)
+                        | crate::workflow::Action::MaxQuality(_)
+                        | crate::workflow::Action::ShowFrame(_)
+                        | crate::workflow::Action::Transparent(_)
+                        | crate::workflow::Action::ScreenshotFolder(_)
+                ) | Message::Job(crate::workflow::JobResult::Folder(
+                    crate::workflow::Folder::Screenshot,
+                    Some(_)
+                ))
+            );
+            let studio = self.studio.as_mut().unwrap();
+            let previous_folder = matches!(
+                message,
+                Message::Action(crate::workflow::Action::NavigateSaved(_))
+            )
+            .then(|| studio.saved_directory().to_owned());
+            let task = studio.update(message);
+            if save {
+                let previous = self.settings.preferences.clone();
+                studio.record_preferences(
+                    &mut self.settings.preferences,
+                    previous_folder.is_some_and(|folder| folder != studio.saved_directory()),
+                );
+                self.save_preferences(previous);
+            }
             return self.scope_studio_task(task);
         }
         match message {
             Message::CloseWindow(id) if !self.setup.working => iced::window::close(id),
+            Message::Setup(SetupMessage::EditFuturePath(game, path)) => {
+                let previous = self.settings.preferences.clone();
+                *game.directory(&mut self.settings.preferences) = path.replace('/', "\\");
+                self.save_preferences(previous);
+                Task::none()
+            }
+            Message::Setup(SetupMessage::BrowseFuture(game)) => {
+                let path = PathBuf::from(game.directory(&mut self.settings.preferences).as_str());
+                desktop::worker(
+                    move || (game, desktop::choose_folder(&path)),
+                    |(game, path)| Message::Setup(SetupMessage::FutureFolder(game, path)),
+                )
+            }
+            Message::Setup(SetupMessage::FutureFolder(game, Some(path))) => {
+                self.update(Message::Setup(SetupMessage::EditFuturePath(
+                    game,
+                    path.to_string_lossy().into_owned(),
+                )))
+            }
+            Message::Setup(SetupMessage::FutureFolder(_, None)) => Task::none(),
             Message::Setup(message) => {
                 let task = self.setup.update(message);
                 if !self.setup.working && self.setup.detected.ready() {
@@ -128,6 +228,68 @@ impl App {
                 }
             }
             _ => Task::none(),
+        }
+    }
+
+    fn change_settings(&mut self, change: Change) -> Task<Message> {
+        let previous = self.settings.preferences.clone();
+        let p = &mut self.settings.preferences;
+        match change {
+            Change::Toggle => self.settings.open = !self.settings.open,
+            Change::Close => self.settings.open = false,
+            Change::AlwaysOnTop(value) => p.always_on_top = value,
+            Change::Width(ref value) => {
+                if value.len() <= 4 && value.bytes().all(|byte| byte.is_ascii_digit()) {
+                    if let Ok(width) = value.parse::<u32>()
+                        && (crate::settings::MIN_WIDTH..=crate::settings::MAX_WIDTH)
+                            .contains(&width)
+                    {
+                        p.startup_width = width;
+                    }
+                    self.settings.width.clone_from(value);
+                }
+            }
+            Change::ConfirmDelete(value) => p.confirm_delete = value,
+            Change::AlternatingRows(value) => p.alternating_rows = value,
+            Change::Restore => {
+                *p = Preferences {
+                    remake_directory: previous.remake_directory.clone(),
+                    revelations_directory: previous.revelations_directory.clone(),
+                    ..Preferences::default()
+                };
+                if let Some(studio) = &mut self.studio {
+                    studio.restore_preferences(p);
+                }
+            }
+        }
+        if matches!(change, Change::Close | Change::Restore | Change::Toggle) {
+            self.settings.width = p.startup_width.to_string();
+        }
+        if let Some(studio) = &mut self.studio {
+            studio.set_display_preferences(p);
+        }
+        let level = p.level();
+        let level_changed = previous.always_on_top != p.always_on_top;
+        self.save_preferences(previous);
+        if level_changed {
+            iced::window::latest()
+                .then(move |id| id.map_or_else(Task::none, |id| iced::window::set_level(id, level)))
+        } else {
+            Task::none()
+        }
+    }
+
+    fn save_preferences(&mut self, previous: Preferences) {
+        if self.settings.preferences == previous {
+            return;
+        }
+        self.settings_error = None;
+        if let Err(error) = self.settings.preferences.save() {
+            if let Some(studio) = &mut self.studio {
+                studio.settings_error(error);
+            } else {
+                self.settings_error = Some(format!("Could not save settings. {error}"));
+            }
         }
     }
 
@@ -169,7 +331,7 @@ impl App {
             });
         let desktop = Desktop { game, timing_cache };
         let bridge = report.bridge.clone().unwrap();
-        let (studio, task) = Studio::boot(desktop, bridge);
+        let (studio, task) = Studio::boot(desktop, bridge, &self.settings.preferences);
         self.studio_generation += 1;
         self.studio = Some(Box::new(studio));
         self.scope_studio_task(task)
@@ -276,6 +438,9 @@ impl Setup {
             SetupMessage::PollGame => {
                 self.refresh_active();
             }
+            SetupMessage::EditFuturePath(..)
+            | SetupMessage::BrowseFuture(_)
+            | SetupMessage::FutureFolder(..) => {}
         }
         if !self.working
             && self.detected.active
@@ -301,7 +466,11 @@ impl Setup {
         Some(active)
     }
 
-    fn view(&self) -> Element<'_, Message> {
+    fn view<'a>(
+        &'a self,
+        preferences: &'a Preferences,
+        settings_error: Option<&'a str>,
+    ) -> Element<'a, Message> {
         let ui = UiContext::new(
             Appearance::themed(iced::Font::DEFAULT, palette::from_theme),
             Policy::detect(),
@@ -310,7 +479,7 @@ impl Setup {
         let bundled = crate::standalone::available();
         let needs_bridge = self.detected.needs_bridge();
         let mut panel = column![text("Game installation").size(19)].spacing(8);
-        if let Some(game) = game {
+        {
             let label = match (needs_bridge, self.detected.active) {
                 (true, true) => "Install and restart",
                 (true, false) => "Install and launch",
@@ -320,7 +489,8 @@ impl Setup {
             let enabled = !self.working
                 && self.path_draft.is_none()
                 && (bundled || self.detected.existing_ue4ss)
-                && (self.detected.active && !needs_bridge || installation::can_launch(game));
+                && (self.detected.active && !needs_bridge
+                    || game.is_some_and(installation::can_launch));
             panel = panel.push(
                 row![
                     text("FINAL FANTASY VII REBIRTH").size(16).width(Fill),
@@ -371,6 +541,41 @@ impl Setup {
             };
             panel = panel.push(text(description).size(13));
         }
+        for title in FutureGame::ALL {
+            let directory = match title {
+                FutureGame::Remake => &preferences.remake_directory,
+                FutureGame::Revelations => &preferences.revelations_directory,
+            };
+            panel = panel.push(
+                column![
+                    row![
+                        text(title.name()).size(16).width(Fill),
+                        ui.button("Launch")
+                            .tone(ButtonTone::Important)
+                            .enabled(false)
+                            .build(),
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Center),
+                    row![
+                        ui.text_input("Game installation folder", directory)
+                            .size(14)
+                            .width(Fill)
+                            .on_input(move |value| Message::Setup(SetupMessage::EditFuturePath(
+                                title, value
+                            )))
+                            .build(),
+                        ui.button("Browse…")
+                            .on_press(Message::Setup(SetupMessage::BrowseFuture(title)))
+                            .build(),
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Center),
+                ]
+                .spacing(8)
+                .padding(iced::Padding::default().top(8)),
+            );
+        }
         let panel: Element<'_, Message> = Panel::new(ui.appearance, panel)
             .padding(16)
             .width(Fill)
@@ -381,6 +586,9 @@ impl Setup {
         }
         if !self.notice.is_empty() {
             content = content.push(text(&self.notice).size(13));
+        }
+        if let Some(error) = settings_error {
+            content = content.push(text(error).size(13));
         }
         scrollable(container(content.max_width(850)).center_x(Fill).padding(28))
             .width(Fill)

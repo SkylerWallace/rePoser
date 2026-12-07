@@ -52,7 +52,7 @@ pub(super) enum LayoutMessage {
     Page(Page),
     Search(String),
     Sort(SceneColumn),
-    SortPoseFavorites,
+    SortPose(PoseColumn),
     SavedPoseView(SavedPoseView),
     ToggleFavorite(Favorite),
 }
@@ -99,6 +99,25 @@ impl SceneColumn {
             Self::Chapter => left.chapter.cmp(&right.chapter),
             Self::Description => left.description.cmp(right.description),
             Self::Favorite => unreachable!(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PoseColumn {
+    Name,
+    Date,
+    Favorite,
+}
+
+impl PoseColumn {
+    const ALL: [Self; 3] = [Self::Name, Self::Date, Self::Favorite];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Date => "Date",
+            Self::Favorite => "Favorite",
         }
     }
 }
@@ -251,7 +270,9 @@ pub(super) struct Layout {
     selected: &'static str,
     sort: SceneColumn,
     descending: bool,
-    pose_favorites_first: Option<bool>,
+    pose_sort: PoseColumn,
+    pose_descending: bool,
+    pub alternating_rows: bool,
     saved_pose_view: SavedPoseView,
     favorites: Favorites,
     scenes: Vec<Scene>,
@@ -289,16 +310,18 @@ impl Layout {
         self.page == Page::PoseEditor
     }
 
-    pub(super) fn new() -> Self {
+    pub(super) fn new(width: f32) -> Self {
         let mut layout = Self {
             page: Page::Animations,
-            width: super::STUDIO_WIDTH,
+            width,
             settings_open: [true; 3],
             search: String::new(),
             selected: "",
             sort: SceneColumn::Chapter,
             descending: false,
-            pose_favorites_first: None,
+            pose_sort: PoseColumn::Name,
+            pose_descending: false,
+            alternating_rows: true,
             saved_pose_view: SavedPoseView::List,
             favorites: Favorites::path()
                 .and_then(|path| Favorites::read(&path))
@@ -390,8 +413,13 @@ impl Layout {
                 self.sort = column;
                 self.refresh();
             }
-            LayoutMessage::SortPoseFavorites => {
-                self.pose_favorites_first = Some(!self.pose_favorites_first.unwrap_or(false));
+            LayoutMessage::SortPose(column) => {
+                self.pose_descending = if self.pose_sort == column {
+                    !self.pose_descending
+                } else {
+                    column != PoseColumn::Name
+                };
+                self.pose_sort = column;
             }
             LayoutMessage::ToggleFavorite(favorite) => {
                 self.favorites.toggle(&Favorites::path()?, &favorite)?;
@@ -403,7 +431,33 @@ impl Layout {
         Ok(())
     }
 
-    pub(super) fn view<'a>(&'a self, studio: &'a Studio) -> Element<'a, Message> {
+    pub(super) fn apply_preferences(&mut self, p: &super::settings::Preferences) {
+        self.alternating_rows = p.alternating_rows;
+        self.sort = SceneColumn::ALL
+            .into_iter()
+            .find(|column| column.label() == p.animation_column)
+            .unwrap_or(SceneColumn::Chapter);
+        self.descending = p.animation_descending;
+        self.pose_sort = PoseColumn::ALL
+            .into_iter()
+            .find(|column| column.label() == p.pose_column)
+            .unwrap_or(PoseColumn::Name);
+        self.pose_descending = p.pose_descending;
+        self.refresh();
+    }
+
+    pub(super) fn record_preferences(&self, p: &mut super::settings::Preferences) {
+        p.animation_column = self.sort.label().into();
+        p.animation_descending = self.descending;
+        p.pose_column = self.pose_sort.label().into();
+        p.pose_descending = self.pose_descending;
+    }
+
+    pub(super) fn view<'a>(
+        &'a self,
+        studio: &'a Studio,
+        settings: &'a super::settings::Controls,
+    ) -> Element<'a, Message> {
         static TOKENS: OnceLock<sk_iced::theme::Tokens> = OnceLock::new();
         let tokens = *TOKENS.get_or_init(|| palette::from_theme(&super::STUDIO_THEME));
         let appearance = Appearance::fixed(iced::Font::DEFAULT, tokens);
@@ -524,13 +578,13 @@ impl Layout {
         .spacing(12)
         .padding(PAGE_GUTTER);
         let base = column![
+            activity_header(ui, studio, settings),
             ScrollArea::new(ui.appearance, body)
                 .height(Fill)
                 .width(Fill)
                 .vertical(Scrollbar::embedded().spacing(0))
                 .build(),
             studio.keyboard_camera.then(|| camera_controls_banner(ui)),
-            activity_footer(ui, studio),
         ]
         .height(Fill)
         .into();
@@ -688,6 +742,7 @@ impl Layout {
                     ui,
                     cells,
                     index,
+                    self.alternating_rows,
                     self.selected == scene.name,
                     (studio.installed && !studio.paused && !studio.busy())
                         .then_some(Message::Action(Action::SelectScene(scene.name))),
@@ -874,18 +929,21 @@ pub(super) fn visible_saved_poses<'a>(
         .iter()
         .filter(|pose| pose.name.to_lowercase().contains(&query))
         .collect();
-    let favorites_first = match layout.saved_pose_view {
-        SavedPoseView::Grid => Some(true),
-        SavedPoseView::List => layout.pose_favorites_first,
-    };
-    if let Some(first) = favorites_first {
-        matches.sort_by_key(|pose| {
-            layout
-                .favorites
-                .contains("saved_poses", &pose.path.to_string_lossy())
-                != first
-        });
-    }
+    let favorite = |pose: &super::desktop::SavedPose| layout.pose_is_favorite(&pose.path);
+    matches.sort_by(|left, right| {
+        let (column, descending) = if layout.saved_pose_view == SavedPoseView::Grid {
+            (PoseColumn::Favorite, true)
+        } else {
+            (layout.pose_sort, layout.pose_descending)
+        };
+        let order = match column {
+            PoseColumn::Name => left.name.to_lowercase().cmp(&right.name.to_lowercase()),
+            PoseColumn::Date => left.modified.cmp(&right.modified),
+            PoseColumn::Favorite => favorite(left).cmp(&favorite(right)),
+        };
+        let order = if descending { order.reverse() } else { order };
+        order.then_with(|| left.path.cmp(&right.path))
+    });
     matches
 }
 
@@ -1040,10 +1098,21 @@ fn saved_pose_list<'a>(
     layout: &'a Layout,
     matches: Vec<&'a super::desktop::SavedPose>,
 ) -> Element<'a, Message> {
-    let indicator = match layout.pose_favorites_first {
-        Some(true) => " ▾",
-        Some(false) => " ▴",
-        None => "",
+    let heading = |column: PoseColumn, width: Length| {
+        let indicator = if layout.pose_sort != column {
+            ""
+        } else if layout.pose_descending {
+            " ▾"
+        } else {
+            " ▴"
+        };
+        ui.button(format!("{}{indicator}", column.label()))
+            .width(width)
+            .height(26)
+            .padding([2, 4])
+            .borderless()
+            .on_press(Message::Layout(LayoutMessage::SortPose(column)))
+            .build()
     };
     let favorite_maximum = (layout.width - 228.).max(FAVORITE_MINIMUM);
     let favorite_width = layout.pose_favorite_width.min(favorite_maximum);
@@ -1053,20 +1122,11 @@ fn saved_pose_list<'a>(
         .on_resize(|width| Message::Layout(LayoutMessage::ResizePoseFavorites(width)))
         .build();
     let header = row![
-        container(list_text("Name")).width(Fill).padding([2, 4]),
-        container(list_text("Date")).width(88).padding([2, 4]),
-        row![
-            divider,
-            ui.button(format!("Favorite{indicator}"))
-                .width(Fill)
-                .height(26)
-                .padding([2, 4])
-                .borderless()
-                .on_press(Message::Layout(LayoutMessage::SortPoseFavorites))
-                .build(),
-        ]
-        .width(favorite_width)
-        .align_y(iced::Alignment::Center),
+        heading(PoseColumn::Name, Fill),
+        heading(PoseColumn::Date, Length::Fixed(88.)),
+        row![divider, heading(PoseColumn::Favorite, Fill)]
+            .width(favorite_width)
+            .align_y(iced::Alignment::Center),
     ]
     .width(Fill)
     .align_y(iced::Alignment::Center)
@@ -1120,6 +1180,7 @@ fn saved_pose_list<'a>(
                     ui,
                     cells,
                     index,
+                    layout.alternating_rows,
                     studio.pose_menu.selected.contains(&pose.path),
                     Some(Message::PoseMenu(super::pose_menu::Message::Select(
                         pose.path.clone(),
@@ -1262,6 +1323,7 @@ fn pose_editor(ui: UiContext, studio: &Studio, list_height: f32) -> Element<'_, 
             rows.push(index);
         }
     }
+    let alternating_rows = studio.alternating_rows();
     let tree = VirtualList::new(ui.appearance, rows.len(), 0, move |row_index| {
         let index = rows[row_index];
         let bone = &editor.bones[index];
@@ -1285,6 +1347,7 @@ fn pose_editor(ui: UiContext, studio: &Studio, list_height: f32) -> Element<'_, 
                     .width(Fill)
                     .clip(true),
                 row_index,
+                alternating_rows,
                 editor.selected == Some(index),
                 Some(Message::Action(Action::SelectBone(index)))
             ),
@@ -1832,6 +1895,7 @@ fn striped_row<'a>(
     ui: UiContext,
     content: impl Into<Element<'a, Message>>,
     index: usize,
+    alternating: bool,
     selected: bool,
     message: Option<Message>,
 ) -> Element<'a, Message> {
@@ -1851,7 +1915,7 @@ fn striped_row<'a>(
                     match status {
                         button::Status::Hovered => t.opacity_hover,
                         button::Status::Pressed => t.opacity_pressed,
-                        _ if index % 2 == 1 => 0.035,
+                        _ if alternating && index % 2 == 1 => 0.035,
                         _ => 0.,
                     }
                 };
@@ -2040,7 +2104,11 @@ fn camera_controls_banner(ui: UiContext) -> Element<'static, Message> {
         .into()
 }
 
-fn activity_footer<'a>(ui: UiContext, studio: &'a Studio) -> Element<'a, Message> {
+fn activity_header<'a>(
+    ui: UiContext,
+    studio: &'a Studio,
+    settings: &'a super::settings::Controls,
+) -> Element<'a, Message> {
     let status = studio.activity();
     let track: Element<'_, Message> = if status.is_some() {
         let phase = if ui.motion.enabled() {
@@ -2091,6 +2159,7 @@ fn activity_footer<'a>(ui: UiContext, studio: &'a Studio) -> Element<'a, Message
     let status = row![
         container(text(status.unwrap_or(&studio.notice)).size(13)).width(Fill),
         preview_toggle,
+        settings.button(ui),
     ]
     .spacing(12)
     .align_y(iced::Alignment::Center);
