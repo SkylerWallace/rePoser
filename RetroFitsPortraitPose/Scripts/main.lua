@@ -1543,9 +1543,7 @@ end)
 local commandPath = debug.getinfo(1, "S").source:match("^@(.+)[/\\][^/\\]+$")
 if commandPath then
     local snapshotPath = commandPath .. "/tifa-cutscene-bones.tsv"
-    local function applySnapshot(args, posePath, idlePath, staticPose, studio)
-        assert(#args <= 1, "Usage: rfportrait_apply_snapshot [Tifa mesh path]")
-        local meshPath = args[1] or "/BeachBabes/MetaData/tifa_beachbabe.tifa_beachbabe"
+    local function readPose(posePath)
         local rows = {}
         local file = assert(io.open(posePath or snapshotPath, "r"))
         local header = file:read("*l")
@@ -1571,6 +1569,31 @@ if commandPath then
         file:close()
         assert(not invalid, "Pose contains invalid bone data")
         assert(#rows > 0, "Snapshot contains no bones")
+        return rows
+    end
+
+    local function setPose(component, rows)
+        local applied = 0
+        for _, row in ipairs(rows) do
+            local name = FName(row[1])
+            if component:GetBoneIndex(name) >= 0 then
+                component:SetBoneTransformByName(name, {
+                    Translation = {X = tonumber(row[2]), Y = tonumber(row[3]), Z = tonumber(row[4])},
+                    Rotation = {X = tonumber(row[5]), Y = tonumber(row[6]), Z = tonumber(row[7]), W = tonumber(row[8])},
+                    Scale3D = {X = tonumber(row[9]), Y = tonumber(row[10]), Z = tonumber(row[11])},
+                }, 1) -- EBoneSpaces::ComponentSpace
+                applied = applied + 1
+                if row[1] == "C_Head_a" then snapshotPortraitHeight = tonumber(row[4]) - 12 end
+            end
+        end
+        assert(applied > 0, "No snapshot bones matched the outfit")
+        return applied
+    end
+
+    local function applySnapshot(args, posePath, idlePath, staticPose, studio)
+        assert(#args <= 1, "Usage: rfportrait_apply_snapshot [Tifa mesh path]")
+        local meshPath = args[1] or "/BeachBabes/MetaData/tifa_beachbabe.tifa_beachbabe"
+        local rows = readPose(posePath)
         local poseClass = StaticFindObject("/Script/Engine.PoseableMeshComponent")
         assert(valid(poseClass), "PoseableMeshComponent class unavailable")
         spawnPreview({meshPath,
@@ -1595,20 +1618,7 @@ if commandPath then
                 assert(matched >= math.min(#rows, component:GetNumBones()) * 0.75,
                     "This pose does not match enough bones on the selected mesh")
             end
-            local applied = 0
-            for _, row in ipairs(rows) do
-                local name = FName(row[1])
-                if component:GetBoneIndex(name) >= 0 then
-                    component:SetBoneTransformByName(name, {
-                        Translation = {X = tonumber(row[2]), Y = tonumber(row[3]), Z = tonumber(row[4])},
-                        Rotation = {X = tonumber(row[5]), Y = tonumber(row[6]), Z = tonumber(row[7]), W = tonumber(row[8])},
-                        Scale3D = {X = tonumber(row[9]), Y = tonumber(row[10]), Z = tonumber(row[11])},
-                    }, 1) -- EBoneSpaces::ComponentSpace
-                    applied = applied + 1
-                    if row[1] == "C_Head_a" then snapshotPortraitHeight = tonumber(row[4]) - 12 end
-                end
-            end
-            assert(applied > 0, "No snapshot bones matched the outfit")
+            local applied = setPose(component, rows)
             original:SetVisibility(false, false)
             previewPoseComponent = component
             print(prefix .. string.format("Applied %d of %d snapshot bones\n", applied, #rows))
@@ -1621,18 +1631,26 @@ if commandPath then
         table.remove(args, 1)
         applySnapshot(args)
     end)
-    local function writePose(component, path)
+    local function writePose(component, path, hierarchy)
         assert(valid(component.GetNumBones) and valid(component.GetBoneName) and valid(component.GetSocketTransform),
             "Bone sampling functions unavailable")
         local count = component:GetNumBones()
         assert(type(count) == "number" and count > 0 and count <= 2048, "Invalid bone count")
         local rows = {"bone\tx\ty\tz\tqx\tqy\tqz\tqw\tsx\tsy\tsz"}
+        if hierarchy then
+            assert(valid(component.GetParentBone), "Bone hierarchy is unavailable")
+            rows[1] = rows[1] .. "\tparent"
+        end
         for i = 0, count - 1 do
             local name = component:GetBoneName(i)
             local transform = component:GetSocketTransform(name, 2) -- RTS_Component
             local p, q, s = transform.Translation, transform.Rotation, transform.Scale3D
             rows[#rows + 1] = string.format("%s\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g",
                 name:ToString(), p.X, p.Y, p.Z, q.X, q.Y, q.Z, q.W, s.X, s.Y, s.Z)
+            if hierarchy then
+                local parent = component:GetParentBone(name)
+                rows[#rows] = rows[#rows] .. "\t" .. (component:GetBoneIndex(parent) >= 0 and parent:ToString() or "")
+            end
         end
         local file = assert(io.open(path, "w"))
         assert(file:write(table.concat(rows, "\n"), "\n"))
@@ -1829,6 +1847,7 @@ if commandPath then
             return {
                 "reference_pose", "session_cleanup", "view_controls_v2", "view_controls_v3",
                 "lighting_presets_v1", "lighting_presets_v2",
+                "pose_editor_v2",
             }
         end
         assert(character and character:match("^PC%d%d%d%d$"), "Select a character")
@@ -3062,9 +3081,23 @@ if commandPath then
         return "Saved bones restored with physics off."
     end
 
-    studioActions.saved_pose = function(mesh, id)
+    studioActions.editor_sample = function(id)
+        assert(id and id:match("^%d+$"), "Invalid pose sample ID")
+        local timing
+        if scenePreview or valid(previewClip) then
+            timing = studioActions.pause()[1]
+            assert(not scenePreview or scenePreview.shot, "The character has no animation at this time")
+        end
+        assert(valid(preview) and studioCamera and studioCamera.modelPath, "Load a preview first")
+        if studioFace then updateStudioPose() end
+        local component = valid(previewPoseComponent) and previewPoseComponent or preview.SkeletalMeshComponent
+        writePose(component, poseDirectory .. "/studio-pose-" .. id .. ".tsv", true)
+        return {studioCamera.modelPath, timing}
+    end
+
+    studioActions.saved_pose = function(mesh, id, preserveView)
         assert(mesh and id and id:match("^%d+$"), "Select a mesh and a saved pose")
-        studioActions.close()
+        if not preserveView then studioActions.close() end
         local pose = {mesh = mesh, path = poseDirectory .. "/studio-pose-" .. id .. ".tsv"}
         -- Check the snapshot exists even when it can be re-evaluated on a native animation.
         local file = assert(io.open(pose.path, "r"))
@@ -3073,6 +3106,25 @@ if commandPath then
         local ok, result = pcall(renderSavedPose, pose)
         if not ok then discardSavedPose(); closeStudio(); error(result, 0) end
         return {result}
+    end
+    studioActions.editor_preview = function(mesh, id)
+        assert(mesh and id and id:match("^%d+$"), "Invalid pose edit")
+        local path = poseDirectory .. "/studio-pose-" .. id .. ".tsv"
+        local current = savedPose
+        if current and current.editor and current.mesh == mesh and valid(previewPoseComponent) then
+            local ok, failure = pcall(function()
+                local rows = readPose(path)
+                setPose(previewPoseComponent, rows)
+            end)
+            if not ok then os.remove(path); error(failure, 0) end
+            os.remove(current.path)
+            current.path = path
+            return {"updated"}
+        end
+        discardSavedPose()
+        studioActions.saved_pose(mesh, id, true)
+        savedPose.editor = true
+        return {"started"}
     end
     studioActions.outfit = function(path)
         return studioActions.load(path)
@@ -3595,7 +3647,8 @@ if commandPath then
         if studioActions[action] then
             if acceptStudioOwner(args, action) then
                 if action == "load" or action == "outfit" then scenePreview = nil end
-                if action == "load" or action == "outfit" or action == "scene" or action == "close" or action == "saved_pose" then
+                if action == "load" or action == "outfit" or action == "scene" or action == "close"
+                    or action == "saved_pose" then
                     discardSavedPose()
                 end
                 if preparationFailure then
@@ -3610,7 +3663,8 @@ if commandPath then
         end
         if ok then
             if action == "load" or action == "scene" then scrubSession = id end
-            if action == "outfit" or action == "saved_pose" or action == "close" or action == "end_studio" then scrubSession = nil end
+            if action == "outfit" or action == "saved_pose" or action == "editor_preview"
+                or action == "close" or action == "end_studio" then scrubSession = nil end
         end
         local reply = assert(io.open(poseDirectory .. "/portrait-studio-reply.tsv", "w"))
         local detail = ok and table.concat(result, "\n") or tostring(result):gsub("[\r\n\t]", " ")

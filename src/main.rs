@@ -9,6 +9,7 @@ mod frame;
 mod installation;
 mod layout;
 mod path_input;
+mod pose_editor;
 mod scene_timing;
 mod setup;
 mod standalone;

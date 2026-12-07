@@ -147,6 +147,19 @@ pub fn export_pose(source: &Path, target: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub fn save_pose_snapshot(target: &Path, snapshot: &str) -> io::Result<()> {
+    use io::Write;
+
+    let folder = target
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing pose folder"))?;
+    fs::create_dir_all(folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(snapshot.as_bytes())?;
+    file.persist_noclobber(target)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

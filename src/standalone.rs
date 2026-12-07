@@ -310,11 +310,13 @@ pub fn has_existing_bridge(home: &Path, root: &Path) -> io::Result<bool> {
         return Ok(false);
     };
     let folder = shared_bridge_folder(home, root)?;
-    Ok(folder.join("main.lua").is_file()
-        && fs::read(mods.join("RetroFitsPortraitPose/Scripts/main.lua"))
-            .as_deref()
-            .ok()
-            == Some(bootstrap(&folder).as_bytes()))
+    Ok(
+        fs::read(folder.join("main.lua")).as_deref().ok() == Some(SCRIPT)
+            && fs::read(mods.join("RetroFitsPortraitPose/Scripts/main.lua"))
+                .as_deref()
+                .ok()
+                == Some(bootstrap(&folder).as_bytes()),
+    )
 }
 
 pub fn install_existing_bridge_at(home: &Path, root: &Path, mods: &Path) -> io::Result<()> {
@@ -614,6 +616,10 @@ mod tests {
         assert!(has_existing_bridge(&home, &game).unwrap());
         let folder = shared_bridge_folder(&home, &game).unwrap();
         assert_eq!(fs::read(folder.join("main.lua")).unwrap(), SCRIPT);
+        fs::write(folder.join("main.lua"), "outdated payload").unwrap();
+        assert!(!has_existing_bridge(&home, &game).unwrap());
+        install_existing_bridge_at(&home, &game, &mods).unwrap();
+        assert!(has_existing_bridge(&home, &game).unwrap());
         assert_eq!(
             fs::read_to_string(scripts.join("main.lua")).unwrap(),
             bootstrap(&folder)

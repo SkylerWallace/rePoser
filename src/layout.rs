@@ -245,6 +245,10 @@ pub(super) struct Layout {
 }
 
 impl Layout {
+    pub(super) fn editing_pose(&self) -> bool {
+        self.page == Page::PoseEditor
+    }
+
     pub(super) fn new() -> Self {
         let mut layout = Self {
             page: Page::Animations,
@@ -406,7 +410,12 @@ impl Layout {
                 column![text("Character model"), model]
                     .spacing(4)
                     .width(Fill),
-                action_button(ui, "Refresh Models", Action::Discover, !busy),
+                action_button(
+                    ui,
+                    "Refresh Models",
+                    Action::Discover,
+                    !studio.busy_except_pose_updates()
+                ),
             ]
             .align_y(iced::Alignment::End)
             .spacing(10),
@@ -440,7 +449,7 @@ impl Layout {
         let browser = match self.page {
             Page::Animations => self.animations(ui, studio, list_height),
             Page::SavedPoses => saved_poses(ui, studio, self, list_height),
-            Page::PoseEditor => container(text("WIP")).center(Fill).into(),
+            Page::PoseEditor => pose_editor(ui, studio, list_height),
         };
         let browser = container(browser)
             .width(Fill)
@@ -923,6 +932,116 @@ fn saved_poses<'a>(
     .into()
 }
 
+fn pose_editor(ui: UiContext, studio: &Studio, list_height: f32) -> Element<'_, Message> {
+    let mut editor_view = column![].spacing(8);
+
+    let Some(editor) = &studio.pose_editor else {
+        let hint = if studio.active && !studio.editor_supported {
+            "Reconnect after updating the rePoser bridge and restarting Rebirth."
+        } else if studio.active && studio.in_shot {
+            "The bone tree loads from the current preview."
+        } else {
+            "Load a character, animation frame, or saved pose to browse its bones."
+        };
+        return editor_view.push(text(hint).size(13)).into();
+    };
+    let mut visible = vec![false; editor.bones.len()];
+    let mut rows = Vec::new();
+    for (index, bone) in editor.bones.iter().enumerate() {
+        visible[index] = bone
+            .parent
+            .is_none_or(|parent| visible[parent] && editor.expanded[parent]);
+        if visible[index] {
+            rows.push(index);
+        }
+    }
+    let tree = VirtualList::new(ui.appearance, rows.len(), 0, move |row_index| {
+        let index = rows[row_index];
+        let bone = &editor.bones[index];
+        let branch: Element<'_, _> = if bone.children == 0 {
+            iced::widget::Space::new().width(22).into()
+        } else {
+            ui.button(if editor.expanded[index] { "▾" } else { "▸" })
+                .width(22)
+                .height(ROW_HEIGHT)
+                .padding(0)
+                .borderless()
+                .on_press(Message::Action(Action::ExpandBone(index)))
+                .build()
+        };
+        row![
+            iced::widget::Space::new().width((bone.depth.min(16) * 12) as f32),
+            branch,
+            striped_row(
+                ui,
+                container(list_text(bone.name.as_str()))
+                    .width(Fill)
+                    .clip(true),
+                row_index,
+                editor.selected == Some(index),
+                Some(Message::Action(Action::SelectBone(index)))
+            ),
+        ]
+        .align_y(iced::Alignment::Center)
+        .into()
+    })
+    .row_height(ROW_HEIGHT)
+    .build();
+    editor_view = editor_view.push(container(tree).width(Fill).height(list_height - ROW_HEIGHT));
+    if let Some(index) = editor.selected {
+        let bone = &editor.bones[index];
+        editor_view = editor_view.push(text(format!("{} · Local rotation", bone.name)).size(14));
+        let enabled = studio.can_edit_pose();
+        for (axis, label) in ["Roll (X-axis)", "Pitch (Y-axis)", "Yaw (Z-axis)"]
+            .into_iter()
+            .enumerate()
+        {
+            let angle = bone.angles[axis];
+            let slider = Slider::new(-180..=180, angle, move |value| {
+                Message::Action(Action::RotateBone(index, axis, value))
+            })
+            .with_appearance(ui.appearance)
+            .width(Fill)
+            .enabled(enabled);
+            editor_view = editor_view.push(
+                FormField::new(
+                    ui.appearance,
+                    label,
+                    row![
+                        slider,
+                        number_stepper(
+                            ui,
+                            &bone.angle_text[axis],
+                            angle,
+                            -180..=180,
+                            enabled,
+                            move |text| Action::RotateBoneText(index, axis, text),
+                            move |value| Action::RotateBone(index, axis, value),
+                        ),
+                    ]
+                    .spacing(7)
+                    .align_y(iced::Alignment::Center),
+                )
+                .label_width(104)
+                .build(),
+            );
+        }
+        editor_view = editor_view.push(
+            row![
+                action_button(ui, "Reset Bone", Action::ResetBone(index, false), enabled),
+                action_button(
+                    ui,
+                    "Reset Branch",
+                    Action::ResetBone(index, true),
+                    enabled && bone.children > 0
+                ),
+            ]
+            .spacing(8),
+        );
+    }
+    editor_view.into()
+}
+
 fn favorite_button(
     ui: UiContext,
     favorites: &Favorites,
@@ -1228,7 +1347,7 @@ fn pose_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
                 "Save Pose",
                 include_bytes!("icons/save.svg"),
                 Action::SavePose,
-                studio.active && studio.duration > 0 && studio.in_shot && !studio.busy(),
+                studio.can_save_pose(),
                 ButtonTone::Important
             ),
         ),
@@ -1626,7 +1745,7 @@ fn activity_footer<'a>(ui: UiContext, studio: &'a Studio) -> Element<'a, Message
         } else {
             ButtonTone::Warning
         })
-        .enabled(!studio.busy() && (studio.paused || studio.active))
+        .enabled(!studio.busy_except_pose_updates() && (studio.paused || studio.active))
         .on_press(Message::ToggleStudioPause)
         .build();
     let status = row![

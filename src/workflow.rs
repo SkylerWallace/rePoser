@@ -4,6 +4,7 @@ use super::{
     capture::Capture,
     desktop::{self, Desktop, Frame, SavedPose},
     layout::{Layout, LayoutMessage},
+    pose_editor::PoseEditor,
     valid_object,
 };
 use iced::{Element, Subscription, Task, window};
@@ -106,6 +107,11 @@ pub enum Action {
     Wind(bool),
     SavedSearch(String),
     SelectPose(SavedPose),
+    SelectBone(usize),
+    ExpandBone(usize),
+    RotateBone(usize, usize, i32),
+    ResetBone(usize, bool),
+    RotateBoneText(usize, usize, String),
     PoseName(String),
     PoseFolder(String),
     ScreenshotFolder(String),
@@ -139,6 +145,8 @@ enum Effect {
     Outfit,
     CheckBridge,
     Saved(PathBuf),
+    EditorSample,
+    EditorPreview(String),
     Save(PathBuf),
     Screenshot(Capture),
     Close,
@@ -158,6 +166,7 @@ struct Request {
 pub struct Studio {
     bridge: Bridge,
     bridge_ready: bool,
+    pub editor_supported: bool,
     lease: Option<Lease>,
     desktop: Desktop,
     frame: Option<Frame>,
@@ -222,6 +231,9 @@ pub struct Studio {
     pub screenshot_folder: PathBuf,
     pub poses: Vec<SavedPose>,
     pub selected_pose: Option<SavedPose>,
+    pub pose_editor: Option<PoseEditor>,
+    editor_applied: bool,
+    editor_sample_attempted: bool,
     pub saved_search: String,
     pub pose_name: String,
     pub portrait: bool,
@@ -254,6 +266,7 @@ impl Studio {
         let mut studio = Self {
             bridge,
             bridge_ready: false,
+            editor_supported: false,
             lease: None,
             desktop,
             frame: None,
@@ -318,6 +331,9 @@ impl Studio {
             screenshot_folder: output_folder,
             poses: Vec::new(),
             selected_pose: None,
+            pose_editor: None,
+            editor_applied: false,
+            editor_sample_attempted: false,
             saved_search: String::new(),
             pose_name: String::new(),
             portrait: true,
@@ -345,14 +361,47 @@ impl Studio {
     }
 
     pub fn busy(&self) -> bool {
+        self.busy_with(|effect| !matches!(effect, Effect::None))
+    }
+
+    pub fn busy_except_pose_updates(&self) -> bool {
+        self.busy_with(|effect| !matches!(effect, Effect::None | Effect::EditorPreview(_)))
+    }
+
+    fn busy_with(&self, blocking: impl Fn(&Effect) -> bool) -> bool {
         self.preparing
             || self.exporting
             || self.closing.is_some()
             || self
                 .request
                 .as_ref()
-                .is_some_and(|r| !matches!(r.command.effect, Effect::None))
-            || self.queue.iter().any(|c| !matches!(c.effect, Effect::None))
+                .is_some_and(|r| blocking(&r.command.effect))
+            || self.queue.iter().any(|c| blocking(&c.effect))
+    }
+
+    pub fn can_save_pose(&self) -> bool {
+        self.active
+            && self.in_shot
+            && !self.busy()
+            && (self.session.is_some() || (self.editor_applied && self.pose_editor.is_some()))
+    }
+
+    pub fn can_edit_pose(&self) -> bool {
+        self.editor_supported
+            && self.active
+            && !self.paused
+            && !self.preparing
+            && !self.exporting
+            && self.closing.is_none()
+            && self
+                .request
+                .iter()
+                .map(|request| &request.command)
+                .chain(&self.queue)
+                .all(|command| {
+                    command.action != "model"
+                        && matches!(command.effect, Effect::None | Effect::EditorPreview(_))
+                })
     }
 
     pub fn activity(&self) -> Option<&'static str> {
@@ -375,6 +424,7 @@ impl Studio {
                 Effect::Scene(_) => Some("Loading cutscene and animations…"),
                 Effect::Outfit => Some("Loading character model…"),
                 Effect::Saved(_) => Some("Loading saved pose…"),
+                Effect::EditorSample => Some("Reading preview bones…"),
                 Effect::Save(_) => Some("Saving pose…"),
                 Effect::Screenshot(_) => Some("Capturing screenshot…"),
                 Effect::Close => Some("Restoring Rebirth…"),
@@ -442,6 +492,13 @@ impl Studio {
         match message {
             Message::Setup(_) | Message::StudioTask(_, _) => {}
             Message::Layout(message) => {
+                if matches!(
+                    &message,
+                    LayoutMessage::Page(super::layout::Page::PoseEditor)
+                ) && !self.layout.editing_pose()
+                {
+                    self.editor_sample_attempted = false;
+                }
                 if let Err(error) = self.layout.update(message) {
                     self.notice = format!("Could not save favorites. {error}");
                 }
@@ -449,7 +506,7 @@ impl Studio {
             Message::Mesh(value) => self.mesh = value,
             Message::Seek(value) => self.seek(value),
             Message::SeekDone => self.finish_seek(),
-            Message::ToggleStudioPause if !self.busy() => {
+            Message::ToggleStudioPause if !self.busy_except_pose_updates() => {
                 if self.paused && self.check_mesh() {
                     self.paused = false;
                     self.open_outfit();
@@ -485,6 +542,7 @@ impl Studio {
     fn action(&mut self, action: Action) -> Task<Message> {
         match action {
             Action::Character(index) if index < IDS.len() && !self.busy() => {
+                self.clear_pose_editor();
                 self.character = index;
                 self.layout.set_character(IDS[index]);
                 self.stock_outfits();
@@ -517,7 +575,8 @@ impl Studio {
                     Message::Job,
                 );
             }
-            Action::PlayPause if self.session.is_some() => {
+            Action::PlayPause if self.session.is_some() && !self.busy() => {
+                self.clear_pose_editor();
                 self.seek_pending = false;
                 self.finish_seek();
                 let action = if self.playing { "pause" } else { "play" };
@@ -539,7 +598,8 @@ impl Studio {
                 }
             }
             Action::StepSize(value) => self.step = value,
-            Action::FullScene(value) if self.is_scene => {
+            Action::FullScene(value) if self.is_scene && !self.busy() => {
+                self.clear_pose_editor();
                 self.playing = false;
                 self.seek_pending = false;
                 self.scrub_at = None;
@@ -629,27 +689,62 @@ impl Studio {
                 );
             }
             Action::PoseName(value) => self.pose_name = value,
+            Action::SelectBone(index) => {
+                if let Some(editor) = &mut self.pose_editor
+                    && index < editor.bones.len()
+                {
+                    editor.selected = Some(index);
+                }
+            }
+            Action::ExpandBone(index) => {
+                if let Some(expanded) = self
+                    .pose_editor
+                    .as_mut()
+                    .and_then(|editor| editor.expanded.get_mut(index))
+                {
+                    *expanded = !*expanded;
+                }
+            }
+            Action::RotateBone(index, axis, value) => {
+                self.edit_bone_angle(index, axis, value.to_string());
+            }
+            Action::RotateBoneText(index, axis, value) => {
+                self.edit_bone_angle(index, axis, value);
+            }
+            Action::ResetBone(index, branch) if self.can_edit_pose() => {
+                if let Some(editor) = &mut self.pose_editor
+                    && index < editor.bones.len()
+                {
+                    let mut changed = false;
+                    let mut reset = vec![false; editor.bones.len()];
+                    for (current, bone) in editor.bones.iter_mut().enumerate().skip(index) {
+                        reset[current] = current == index
+                            || (branch && bone.parent.is_some_and(|parent| reset[parent]));
+                        if reset[current] {
+                            changed |= bone.angles != [0; 3];
+                            bone.angles = [0; 3];
+                            bone.angle_text = std::array::from_fn(|_| "0".into());
+                        }
+                    }
+                    if changed {
+                        self.preview_editor_pose();
+                    }
+                }
+            }
             Action::PoseFolder(value) => self.pose_folder = PathBuf::from(value),
             Action::ScreenshotFolder(value) => self.screenshot_folder = PathBuf::from(value),
-            Action::SavePose
-                if self.active && self.in_shot && self.session.is_some() && !self.busy() =>
-            {
-                if self.pose_name.is_empty()
-                    || !self
-                        .pose_name
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-                {
-                    self.notice =
-                        "Use letters, numbers, hyphens, or underscores in the pose name.".into();
-                } else if !self.pose_folder.is_absolute() {
-                    self.notice = "Enter a full path for the pose output folder.".into();
-                } else {
-                    let target = self
-                        .pose_folder
-                        .join(format!("pose-{}.tsv", self.pose_name));
-                    if target.exists() {
-                        self.notice = "A pose with that name already exists.".into();
+            Action::SavePose if self.can_save_pose() => {
+                if let Some(target) = self.pose_target() {
+                    if let Some(editor) = self.pose_editor.as_ref().filter(|_| self.editor_applied)
+                    {
+                        self.notice = match desktop::save_pose_snapshot(&target, &editor.snapshot())
+                        {
+                            Ok(()) => {
+                                self.refresh_poses();
+                                format!("Saved {}", target.display())
+                            }
+                            Err(error) => format!("Could not save pose. {error}"),
+                        };
                     } else {
                         self.playing = false;
                         self.finish_seek();
@@ -704,6 +799,79 @@ impl Studio {
         Task::none()
     }
 
+    fn pose_target(&mut self) -> Option<PathBuf> {
+        if self.pose_name.is_empty()
+            || !self
+                .pose_name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        {
+            self.notice = "Use letters, numbers, hyphens, or underscores in the pose name.".into();
+            return None;
+        }
+        if !self.pose_folder.is_absolute() {
+            self.notice = "Enter a full path for the pose output folder.".into();
+            return None;
+        }
+        let target = self
+            .pose_folder
+            .join(format!("pose-{}.tsv", self.pose_name));
+        if target.exists() {
+            self.notice = "A pose with that name already exists.".into();
+            return None;
+        }
+        Some(target)
+    }
+
+    fn edit_bone_angle(&mut self, index: usize, axis: usize, text: String) {
+        if !self.can_edit_pose() {
+            return;
+        }
+        let Some(bone) = self
+            .pose_editor
+            .as_mut()
+            .and_then(|editor| editor.bones.get_mut(index))
+        else {
+            return;
+        };
+        let Some(angle) = bone.angles.get_mut(axis) else {
+            return;
+        };
+        if text.is_empty() || text == "-" {
+            bone.angle_text[axis] = text;
+        } else if let Ok(parsed) = text.parse::<i32>() {
+            let value = parsed.clamp(-180, 180);
+            bone.angle_text[axis] = if value == parsed {
+                text
+            } else {
+                value.to_string()
+            };
+            if *angle != value {
+                *angle = value;
+                self.preview_editor_pose();
+            }
+        }
+    }
+
+    fn preview_editor_pose(&mut self) {
+        let Some(editor) = &self.pose_editor else {
+            return;
+        };
+        let snapshot = editor.snapshot();
+        if let Some(command) = self
+            .queue
+            .iter_mut()
+            .find(|command| command.action == "editor_preview")
+        {
+            command.effect = Effect::EditorPreview(snapshot);
+        } else {
+            let mesh = editor.mesh.clone();
+            self.playing = false;
+            self.finish_seek();
+            self.enqueue("editor_preview", mesh, Effect::EditorPreview(snapshot));
+        }
+    }
+
     fn enqueue(&mut self, action: &'static str, args: String, effect: Effect) {
         self.queue.push_back(Command {
             action,
@@ -744,6 +912,7 @@ impl Studio {
             return;
         }
         if self.active && self.character == self.active_character {
+            self.clear_pose_editor();
             self.control("model", self.mesh.trim().to_owned());
         } else {
             self.open_outfit();
@@ -758,7 +927,8 @@ impl Studio {
     }
 
     fn seek(&mut self, value: u32) {
-        if self.session.is_some() {
+        if self.session.is_some() && !self.busy() {
+            self.clear_pose_editor();
             self.playing = false;
             self.position = value.min(self.duration);
             self.seek_pending = true;
@@ -1099,6 +1269,22 @@ impl Studio {
                 }
             }
         }
+        if self.queue.is_empty()
+            && self.layout.editing_pose()
+            && self.editor_supported
+            && self.active
+            && self.in_shot
+            && !self.paused
+            && !self.busy()
+            && !self.seek_pending
+            && self.scrub_at.is_none()
+            && self.pose_editor.is_none()
+            && !self.editor_sample_attempted
+        {
+            self.editor_sample_attempted = true;
+            self.playing = false;
+            self.enqueue("editor_sample", String::new(), Effect::EditorSample);
+        }
         if self.queue.is_empty() && self.active {
             if let Some(geometry) = &self.geometry {
                 let mode = if self.portrait { "portrait" } else { "full" };
@@ -1157,6 +1343,11 @@ impl Studio {
                         desktop::stage_pose(path, &folder.join(format!("studio-pose-{id}.tsv")))?;
                         Ok(format!(" {id}"))
                     }
+                    Effect::EditorPreview(snapshot) => {
+                        fs::write(folder.join(format!("studio-pose-{id}.tsv")), snapshot)?;
+                        Ok(format!(" {id}"))
+                    }
+                    Effect::EditorSample => Ok(format!(" {id}")),
                     Effect::Save(_) => Ok(format!(" studio-{id}")),
                     Effect::Screenshot(_) => Ok(format!(" {id}")),
                     _ => Ok(String::new()),
@@ -1232,7 +1423,9 @@ impl Studio {
                             self.notice = "Waiting for Rebirth to finish loading…".into();
                         }
                     }
-                    Effect::Scene(_) | Effect::Saved(_) => self.reset_preview(),
+                    Effect::Scene(_) | Effect::Saved(_) | Effect::EditorPreview(_) => {
+                        self.reset_preview()
+                    }
                     Effect::Screenshot(_) => self.control("screenshot_done", id),
                     Effect::Close => {
                         self.reset_preview();
@@ -1248,6 +1441,7 @@ impl Studio {
         match command.effect {
             Effect::CheckBridge => {
                 self.bridge_ready = detail.lines().any(|line| line == "lighting_presets_v2");
+                self.editor_supported = detail.lines().any(|line| line == "pose_editor_v2");
                 if !self.bridge_ready {
                     self.queue.clear();
                     self.notice = "Restart Rebirth to load the updated rePoser bridge.".into();
@@ -1257,6 +1451,7 @@ impl Studio {
                 }
             }
             Effect::Scene(_) | Effect::Saved(_) | Effect::Outfit => {
+                self.clear_pose_editor();
                 self.active = true;
                 self.in_shot = true;
                 self.is_scene = command.action == "scene";
@@ -1323,6 +1518,58 @@ impl Studio {
                     }
                     Err(error) => format!("Could not save pose. {error}"),
                 };
+            }
+            Effect::EditorSample => {
+                let path = self.bridge.folder().join(format!("studio-pose-{id}.tsv"));
+                let snapshot = fs::read_to_string(&path);
+                let _ = fs::remove_file(path);
+                let mut lines = detail.lines();
+                let mesh = lines.next().filter(|mesh| valid_object(mesh));
+                if let Some(time) = lines.next() {
+                    self.read_time(time);
+                }
+                self.notice = match snapshot.and_then(|snapshot| {
+                    let mesh =
+                        mesh.ok_or_else(|| io::Error::other("Preview mesh is unavailable"))?;
+                    PoseEditor::parse(mesh.to_owned(), &snapshot)
+                }) {
+                    Ok(editor) => {
+                        let count = editor.bones.len();
+                        self.pose_editor = Some(editor);
+                        format!("Loaded {count} bones into the Pose Editor.")
+                    }
+                    Err(error) => format!("Could not read preview bones. {error}"),
+                };
+            }
+            Effect::EditorPreview(_) => {
+                self.editor_applied = true;
+                if detail == "updated" {
+                    return Task::none();
+                }
+                self.is_scene = false;
+                self.session = None;
+                self.duration = 0;
+                self.position = 0;
+                self.original = None;
+                self.jumps.clear();
+                self.full_scene = false;
+                self.playing = false;
+                self.in_shot = true;
+                self.selected_pose = None;
+                self.notice = "Edited pose applied to the preview.".into();
+                self.control(
+                    "placement",
+                    if self.world_placement {
+                        "world"
+                    } else {
+                        "stage"
+                    },
+                );
+                if self.hide_party {
+                    self.control("hide_party", "on");
+                }
+                self.control("tracking", TRACKING_KEYS[self.tracking]);
+                self.update_frame();
             }
             Effect::Screenshot(capture) => {
                 self.read_time(&detail);
@@ -1481,7 +1728,14 @@ impl Studio {
         }
     }
 
+    fn clear_pose_editor(&mut self) {
+        self.pose_editor = None;
+        self.editor_applied = false;
+        self.editor_sample_attempted = false;
+    }
+
     fn reset_preview(&mut self) {
+        self.clear_pose_editor();
         self.camera_keys_held = 0;
         self.keyboard_camera = false;
         self.model_axes = [0; 6];
