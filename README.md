@@ -16,7 +16,7 @@ The standalone EXE includes UE4SS and the Lua bridge. It extracts its runtime un
 
 See the [rePoser guide](rePoser.md) for controls. With Rebirth and the rePoser bridge running, the selected character's default outfit opens automatically. Select a cutscene or saved pose to load it, then choose a frame using the timeline and transport controls. After attaching rePoser, press **Ctrl+Alt+F10** in Rebirth to launch or restore it.
 
-The desktop app uses Rust and Windows APIs for setup, file dialogs, the framing guide, and PNG export. The embedded retoc library extracts uncached scenes and lists model packages. For uncached scenes, retoc downloads and verifies the Oodle decoder on first use if the DLL is absent beside the EXE.
+The desktop app uses Rust and Windows APIs for setup, file dialogs, the framing guide, and PNG export. The embedded retoc library extracts uncached scenes and lists model packages. The Oodle decoder is verified and cached under `%LOCALAPPDATA%\rePoser\resources` on first use. rePoser reuses a verified copy from an older build's EXE folder when available, or downloads the decoder on demand.
 
 Closing rePoser unloads the preview and restores the game camera, UI, and temporary capture settings. If rePoser is force-closed, the UE4SS bridge cleans up once the rePoser heartbeat expires. Restart Rebirth after updating the bridge. Poses and screenshots save to `Documents\rePoser` by default. The Saved Poses tab also checks earlier default pose folders.
 

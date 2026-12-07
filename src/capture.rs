@@ -24,6 +24,22 @@ pub struct Capture {
     pub max: bool,
 }
 
+pub fn save_pose_thumbnail(source: &Path, pose: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let result = (|| {
+        let image = ImageReader::open(source)?.decode()?.into_rgb8();
+        let target = desktop::pose_thumbnail_path(pose);
+        let folder = target
+            .parent()
+            .ok_or_else(|| io::Error::other("Missing pose folder"))?;
+        let mut output = tempfile::NamedTempFile::new_in(folder)?;
+        image.write_to(&mut output, image::ImageFormat::Png)?;
+        output.persist(&target)?;
+        Ok(())
+    })();
+    let _ = fs::remove_file(source);
+    result
+}
+
 impl Desktop {
     pub fn export(&self, id: &str, capture: &Capture) -> Result<String, String> {
         let scripts = self
@@ -346,6 +362,42 @@ fn resample(mut pixels: RgbaImage, mask: &[bool], w: u32, h: u32) -> RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pose_thumbnail_is_discovered_and_exported_with_opaque_pixels() {
+        let folder = tempfile::tempdir().unwrap();
+        let pose = folder.path().join("pose-preview.tsv");
+        let source = folder.path().join("studio-thumbnail-test.png");
+        fs::write(
+            &pose,
+            format!(
+                "{}\nroot\t0\t0\t0\t0\t0\t0\t1\t1\t1\t1\n",
+                crate::uuu_pose::TSV_HEADER
+            ),
+        )
+        .unwrap();
+        assert!(
+            desktop::saved_poses(folder.path(), "PC0002")[0]
+                .thumbnail
+                .is_none()
+        );
+        RgbaImage::from_pixel(2, 2, image::Rgba([20, 40, 60, 0]))
+            .save(&source)
+            .unwrap();
+        save_pose_thumbnail(&source, &pose).unwrap();
+        let poses = desktop::saved_poses(folder.path(), "PC0002");
+        let thumbnail = poses[0].thumbnail.as_ref().unwrap();
+        assert_eq!(thumbnail, &folder.path().join("pose-preview.tsv.png"));
+        assert_eq!(
+            image::open(thumbnail)
+                .unwrap()
+                .into_rgba8()
+                .get_pixel(0, 0)
+                .0,
+            [20, 40, 60, 255]
+        );
+        assert!(!source.exists());
+    }
     #[test]
     fn native_export_reads_an_hdr_depth_pass_and_writes_alpha() {
         let files = tempfile::tempdir().unwrap();

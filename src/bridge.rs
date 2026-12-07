@@ -185,6 +185,7 @@ impl Bridge {
             format!("studio-scene-{id}.tsv"),
             format!("studio-pose-{id}.tsv"),
             format!("studio-pose-{id}.tsv.metadata.tsv"),
+            format!("studio-thumbnail-{id}.png"),
         ] {
             let _ = fs::remove_file(self.0.join(name));
         }

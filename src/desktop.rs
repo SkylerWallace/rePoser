@@ -44,6 +44,7 @@ pub fn now_ms() -> u128 {
 pub struct SavedPose {
     pub name: String,
     pub path: PathBuf,
+    pub thumbnail: Option<PathBuf>,
 }
 
 pub fn saved_poses(folder: &Path, character: &str) -> Vec<SavedPose> {
@@ -64,8 +65,14 @@ pub fn saved_poses(folder: &Path, character: &str) -> Vec<SavedPose> {
                 .to_owned();
             let mut rows = io::BufReader::new(fs::File::open(&path).ok()?).lines();
             let header = rows.next()?.ok()?;
+            let thumbnail = pose_thumbnail_path(&path);
+            let thumbnail = thumbnail.is_file().then_some(thumbnail);
             if super::uuu_pose::is_uuu(&path) {
-                return super::uuu_pose::has_header(&header).then_some(SavedPose { name, path });
+                return super::uuu_pose::has_header(&header).then_some(SavedPose {
+                    name,
+                    path,
+                    thumbnail,
+                });
             }
             if header != super::uuu_pose::TSV_HEADER || rows.next()?.ok()?.is_empty() {
                 return None;
@@ -84,7 +91,11 @@ pub fn saved_poses(folder: &Path, character: &str) -> Vec<SavedPose> {
                     return None;
                 }
             }
-            Some(SavedPose { name, path })
+            Some(SavedPose {
+                name,
+                path,
+                thumbnail,
+            })
         })
         .collect();
     poses.sort_by_key(|pose| pose.name.to_lowercase());
@@ -95,6 +106,10 @@ fn sidecar(p: &Path, suffix: &str) -> PathBuf {
     let mut path = p.as_os_str().to_os_string();
     path.push(suffix);
     path.into()
+}
+
+pub fn pose_thumbnail_path(pose: &Path) -> PathBuf {
+    sidecar(pose, ".png")
 }
 
 pub fn stage_pose(source: &Path, target: &Path) -> io::Result<()> {
@@ -163,6 +178,27 @@ pub fn save_pose_snapshot(target: &Path, snapshot: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discovers_png_sidecars_for_both_uuu_pose_extensions() {
+        let folder = tempfile::tempdir().unwrap();
+        for extension in ["uupose", "uuupose"] {
+            let pose = folder.path().join(format!("pose.{extension}"));
+            fs::write(
+                &pose,
+                "Bone name,x,y,z,qX,qY,qZ,qW,scaleX,scaleY,scaleZ\n0:root,0,0,0,0,0,0,1,1,1,1\n",
+            )
+            .unwrap();
+            image::RgbImage::new(1, 1)
+                .save(pose_thumbnail_path(&pose))
+                .unwrap();
+        }
+        let poses = saved_poses(folder.path(), "PC0002");
+        assert_eq!(poses.len(), 2);
+        for pose in poses {
+            assert_eq!(pose.thumbnail, Some(pose_thumbnail_path(&pose.path)));
+        }
+    }
 
     #[test]
     fn stages_imported_pose_with_source_animation_metadata() {

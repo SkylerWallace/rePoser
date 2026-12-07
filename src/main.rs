@@ -23,6 +23,7 @@ use workflow::{Action, JobResult, Studio};
 
 const APP_NAME: &str = "rePoser";
 const STUDIO_WIDTH: f32 = 720.;
+const MIN_WINDOW_WIDTH: f32 = 360.;
 const STUDIO_THEME: iced::Theme = iced::Theme::Dark;
 
 fn main() {
@@ -115,7 +116,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     .font(include_bytes!("../assets/CascadiaMono-Regular.ttf").as_slice())
     .window(iced::window::Settings {
         size: iced::Size::new(STUDIO_WIDTH, 980.),
-        min_size: Some(iced::Size::new(620., 520.)),
+        min_size: Some(iced::Size::new(MIN_WINDOW_WIDTH, 520.)),
         icon: Some(icon),
         exit_on_close_request: false,
         ..Default::default()

@@ -21,7 +21,7 @@ pub(super) fn field<'a>(
 ) -> Element<'a, Message> {
     let value = path.to_string_lossy().into_owned();
     let input = ui
-        .text_input("Output folder", &value)
+        .text_input("Folder path", &value)
         .font(PATH_FONT)
         .size(PATH_TEXT_SIZE)
         .width(Fill)

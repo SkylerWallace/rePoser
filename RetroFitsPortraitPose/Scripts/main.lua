@@ -3184,6 +3184,46 @@ if commandPath then
         if rate ~= 0 then controlPreviewClip({"play"}, rate) end
         return studioActions.status()
     end
+    studioActions.pose_thumbnail = function(dimensions, id)
+        assert(id and id:match("^%d+$"), "Invalid thumbnail request ID")
+        local width, height = (dimensions or ""):match("^(%d+),(%d+)$")
+        width, height = tonumber(width), tonumber(height)
+        assert(width and width >= 80 and height >= 80 and width <= 320 and height <= 320,
+            "Invalid thumbnail dimensions")
+        assert(studioCamera and valid(preview), "Load a preview first")
+        local controller = UEHelpers.GetPlayerController()
+        local manager = controller.PlayerCameraManager
+        local current = manager.ViewTarget.Target
+        assert(valid(current) and current:GetFullName() == studioCamera.actor:GetFullName(),
+            "The preview camera is not active in Rebirth")
+        local world = preview:GetWorld()
+        local captureClass = StaticFindObject("/Script/Engine.SceneCapture2D")
+        local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+        assert(valid(captureClass) and valid(rendering), "Thumbnail capture classes unavailable")
+        local position, attitude = manager:GetCameraLocation(), manager:GetCameraRotation()
+        local location = {X = position.X, Y = position.Y, Z = position.Z}
+        local rotation = {Pitch = attitude.Pitch, Yaw = attitude.Yaw, Roll = attitude.Roll}
+        local actor = world:SpawnActor(captureClass, location, rotation)
+        assert(valid(actor), "Could not spawn the thumbnail camera")
+        local ok, failure = pcall(function()
+            local capture = actor.CaptureComponent2D
+            assert(valid(capture), "Thumbnail capture component unavailable")
+            capture.bCaptureEveryFrame = false
+            capture.bCaptureOnMovement = false
+            capture.FOVAngle = manager:GetFOVAngle()
+            capture.CaptureSource = 2 -- FinalColorLDR
+            local target = rendering:CreateRenderTarget2D(world, width, height, 2,
+                {R = 0, G = 0, B = 0, A = 1}, false)
+            assert(valid(target), "Could not allocate the thumbnail render target")
+            capture.TextureTarget = target
+            capture:CaptureScene()
+            rendering:ExportRenderTarget(world, target, poseDirectory, "studio-thumbnail-" .. id .. ".png")
+        end)
+        actor:K2_DestroyActor()
+        if not ok then error(failure, 0) end
+        return {}
+    end
+
     local function captureStudioDepth(view, manager, width, height, id, takeColor, clothingOnly, silhouette)
         local world = preview:GetWorld()
         local captureClass = StaticFindObject("/Script/Engine.SceneCapture2D")

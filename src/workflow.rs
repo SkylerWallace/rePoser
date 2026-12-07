@@ -106,6 +106,7 @@ pub enum Action {
     Physics(bool),
     Wind(bool),
     SavedSearch(String),
+    SavedFolder(String),
     SelectPose(SavedPose),
     SelectBone(usize),
     ExpandBone(usize),
@@ -116,6 +117,7 @@ pub enum Action {
     PoseFolder(String),
     ScreenshotFolder(String),
     SavePose,
+    CapturePoseThumbnail(bool),
     Folder(Folder),
     Portrait(bool),
     Lighting(usize),
@@ -147,7 +149,8 @@ enum Effect {
     Saved(PathBuf),
     EditorSample,
     EditorPreview(String),
-    Save(PathBuf),
+    Save(PathBuf, bool),
+    PoseThumbnail(PathBuf),
     Screenshot(Capture),
     Close,
 }
@@ -236,6 +239,7 @@ pub struct Studio {
     editor_sample_attempted: bool,
     pub saved_search: String,
     pub pose_name: String,
+    pub capture_pose_thumbnail: bool,
     pub portrait: bool,
     pub lighting: usize,
     pub scale: u32,
@@ -336,6 +340,7 @@ impl Studio {
             editor_sample_attempted: false,
             saved_search: String::new(),
             pose_name: String::new(),
+            capture_pose_thumbnail: true,
             portrait: true,
             lighting: 0,
             scale: 2,
@@ -425,7 +430,8 @@ impl Studio {
                 Effect::Outfit => Some("Loading character model…"),
                 Effect::Saved(_) => Some("Loading saved pose…"),
                 Effect::EditorSample => Some("Reading preview bones…"),
-                Effect::Save(_) => Some("Saving pose…"),
+                Effect::Save(..) => Some("Saving pose…"),
+                Effect::PoseThumbnail(_) => Some("Capturing pose thumbnail…"),
                 Effect::Screenshot(_) => Some("Capturing screenshot…"),
                 Effect::Close => Some("Restoring Rebirth…"),
                 Effect::None if command.action == "model" => Some("Loading character model…"),
@@ -676,6 +682,7 @@ impl Studio {
                 }
             }
             Action::SavedSearch(value) => self.saved_search = value,
+            Action::SavedFolder(value) => self.set_saved_folder(PathBuf::from(value)),
             Action::SelectPose(pose)
                 if !self.paused && self.installed && !self.busy() && self.check_mesh() =>
             {
@@ -689,6 +696,7 @@ impl Studio {
                 );
             }
             Action::PoseName(value) => self.pose_name = value,
+            Action::CapturePoseThumbnail(enabled) => self.capture_pose_thumbnail = enabled,
             Action::SelectBone(index) => {
                 if let Some(editor) = &mut self.pose_editor
                     && index < editor.bones.len()
@@ -737,18 +745,18 @@ impl Studio {
                 if let Some(target) = self.pose_target() {
                     if let Some(editor) = self.pose_editor.as_ref().filter(|_| self.editor_applied)
                     {
-                        self.notice = match desktop::save_pose_snapshot(&target, &editor.snapshot())
-                        {
-                            Ok(()) => {
-                                self.refresh_poses();
-                                format!("Saved {}", target.display())
-                            }
-                            Err(error) => format!("Could not save pose. {error}"),
-                        };
+                        match desktop::save_pose_snapshot(&target, &editor.snapshot()) {
+                            Ok(()) => self.finish_pose_save(target, self.capture_pose_thumbnail),
+                            Err(error) => self.notice = format!("Could not save pose. {error}"),
+                        }
                     } else {
                         self.playing = false;
                         self.finish_seek();
-                        self.enqueue("capture", String::new(), Effect::Save(target));
+                        self.enqueue(
+                            "capture",
+                            String::new(),
+                            Effect::Save(target, self.capture_pose_thumbnail),
+                        );
                     }
                 }
             }
@@ -1008,7 +1016,11 @@ impl Studio {
 
     fn refresh_poses(&mut self) {
         let character = IDS[self.character];
-        self.poses = desktop::saved_poses(&self.saved_folder, character);
+        self.poses = if self.saved_folder.is_absolute() {
+            desktop::saved_poses(&self.saved_folder, character)
+        } else {
+            Vec::new()
+        };
         if !self.legacy_pose_folders.is_empty() {
             for folder in &self.legacy_pose_folders {
                 self.poses.extend(desktop::saved_poses(folder, character));
@@ -1016,13 +1028,47 @@ impl Studio {
             self.poses
                 .sort_by_cached_key(|pose| pose.name.to_lowercase());
         }
-        if self
-            .selected_pose
-            .as_ref()
-            .is_some_and(|pose| !self.poses.contains(pose))
-        {
-            self.selected_pose = None;
+        if let Some(selected) = &self.selected_pose {
+            self.selected_pose = self
+                .poses
+                .iter()
+                .find(|pose| pose.path == selected.path)
+                .cloned();
         }
+    }
+
+    fn finish_pose_save(&mut self, target: PathBuf, thumbnail: bool) {
+        self.notice = format!("Saved {}", target.display());
+        self.refresh_poses();
+        if thumbnail && self.closing.is_none() {
+            let aspect = self
+                .geometry
+                .as_deref()
+                .and_then(|geometry| {
+                    let mut fields = geometry.split(',');
+                    let width = fields.next()?.parse::<f32>().ok()?;
+                    let height = fields.next()?.parse::<f32>().ok()?;
+                    (width > 0. && height > 0.).then_some(width / height)
+                })
+                .filter(|aspect| aspect.is_finite())
+                .unwrap_or(16. / 9.)
+                .clamp(0.25, 4.);
+            let width = (320. * aspect.min(1.)).round() as u32;
+            let height = (320. / aspect.max(1.)).round() as u32;
+            self.enqueue(
+                "pose_thumbnail",
+                format!("{width},{height}"),
+                Effect::PoseThumbnail(target),
+            );
+        }
+    }
+
+    fn set_saved_folder(&mut self, path: PathBuf) {
+        if path.is_absolute() && path.is_dir() {
+            self.legacy_pose_folders.clear();
+        }
+        self.saved_folder = path;
+        self.refresh_poses();
     }
 
     fn finish_job(&mut self, job: JobResult) {
@@ -1061,11 +1107,7 @@ impl Studio {
             }
             JobResult::Meshes(index, Err(error)) if index == self.character => self.notice = error,
             JobResult::Folder(folder, Some(path)) => match folder {
-                Folder::Saved => {
-                    self.saved_folder = path;
-                    self.legacy_pose_folders.clear();
-                    self.refresh_poses();
-                }
+                Folder::Saved => self.set_saved_folder(path),
                 Folder::Pose => self.pose_folder = path,
                 Folder::Screenshot => self.screenshot_folder = path,
             },
@@ -1348,7 +1390,8 @@ impl Studio {
                         Ok(format!(" {id}"))
                     }
                     Effect::EditorSample => Ok(format!(" {id}")),
-                    Effect::Save(_) => Ok(format!(" studio-{id}")),
+                    Effect::Save(..) => Ok(format!(" studio-{id}")),
+                    Effect::PoseThumbnail(_) => Ok(format!(" {id}")),
                     Effect::Screenshot(_) => Ok(format!(" {id}")),
                     _ => Ok(String::new()),
                 }) {
@@ -1379,7 +1422,14 @@ impl Studio {
                 }
                 Err(error) => {
                     self.blocked_since = None;
-                    self.notice = format!("Could not send the command to Rebirth. {error}");
+                    self.notice = if let Effect::PoseThumbnail(target) = command.effect {
+                        format!(
+                            "Saved {}. Could not request a thumbnail. {error}",
+                            target.display()
+                        )
+                    } else {
+                        format!("Could not send the command to Rebirth. {error}")
+                    };
                     if let Some(id) = self.closing.take() {
                         return window::close(id);
                     }
@@ -1427,6 +1477,18 @@ impl Studio {
                         self.reset_preview()
                     }
                     Effect::Screenshot(_) => self.control("screenshot_done", id),
+                    Effect::PoseThumbnail(target) => {
+                        let _ = fs::remove_file(
+                            self.bridge
+                                .folder()
+                                .join(format!("studio-thumbnail-{id}.png")),
+                        );
+                        self.notice = format!(
+                            "Saved {}. Thumbnail capture failed. {}",
+                            target.display(),
+                            self.notice
+                        );
+                    }
                     Effect::Close => {
                         self.reset_preview();
                         if let Some(window) = self.closing.take() {
@@ -1506,18 +1568,33 @@ impl Studio {
                 self.control("physics", on_off(self.physics));
                 self.control("wind", on_off(self.wind));
             }
-            Effect::Save(target) => {
+            Effect::Save(target, thumbnail) => {
                 if let Some(time) = detail.lines().nth(1) {
                     self.read_time(time);
                 }
                 let source = self.bridge.folder().join(format!("pose-studio-{id}.tsv"));
-                self.notice = match desktop::export_pose(&source, &target) {
+                match desktop::export_pose(&source, &target) {
+                    Ok(()) => self.finish_pose_save(target, thumbnail),
+                    Err(error) => self.notice = format!("Could not save pose. {error}"),
+                }
+            }
+            Effect::PoseThumbnail(target) => {
+                let source = self
+                    .bridge
+                    .folder()
+                    .join(format!("studio-thumbnail-{id}.png"));
+                match crate::capture::save_pose_thumbnail(&source, &target) {
                     Ok(()) => {
                         self.refresh_poses();
-                        format!("Saved {}", target.display())
+                        self.notice = format!("Saved {} with thumbnail.", target.display());
                     }
-                    Err(error) => format!("Could not save pose. {error}"),
-                };
+                    Err(error) => {
+                        self.notice = format!(
+                            "Saved {}. Could not save the thumbnail. {error}",
+                            target.display()
+                        );
+                    }
+                }
             }
             Effect::EditorSample => {
                 let path = self.bridge.folder().join(format!("studio-pose-{id}.tsv"));

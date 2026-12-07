@@ -2,7 +2,13 @@ use std::{fs, path::Path, sync::Arc};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+fn configure_decoder() -> Result<()> {
+    oodle_loader::set_cache_dir(crate::setup::app_data_dir()?.join("resources"));
+    Ok(())
+}
+
 pub fn list_models(archive: &Path) -> Result<String> {
+    configure_decoder()?;
     let toc = retoc::iostore::open(archive, Arc::default())?;
     let mut paths: Vec<_> = toc
         .chunks()
@@ -26,6 +32,7 @@ pub fn extract_scene(archive: &Path, scene: &str, output: &Path) -> Result<Strin
     {
         return Err("Invalid cutscene identifier".into());
     }
+    configure_decoder()?;
     let toc = retoc::iostore::open(archive, Arc::default())?;
     let names = [
         format!("{scene}.uasset"),

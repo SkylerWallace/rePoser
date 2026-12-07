@@ -31,7 +31,7 @@ const LIST_HEIGHT: f32 = ROW_HEIGHT * 10.;
 const BROWSER_HEIGHT: f32 = LIST_HEIGHT + 158.;
 const FAVORITE_WIDTH: f32 = 76.;
 const FAVORITE_MINIMUM: f32 = 68.;
-const COLUMN_MINIMUMS: [f32; 4] = [108., 82., 60., FAVORITE_MINIMUM];
+const COLUMN_MINIMUMS: [f32; 4] = [60., 108., 82., FAVORITE_MINIMUM];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
@@ -50,7 +50,14 @@ pub(super) enum LayoutMessage {
     Search(String),
     Sort(SceneColumn),
     SortPoseFavorites,
+    SavedPoseView(SavedPoseView),
     ToggleFavorite(Favorite),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SavedPoseView {
+    List,
+    Grid,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,11 +70,11 @@ pub(super) enum SceneColumn {
 }
 
 impl SceneColumn {
-    const TEXT: [Self; 4] = [Self::Name, Self::Region, Self::Chapter, Self::Description];
+    const TEXT: [Self; 4] = [Self::Chapter, Self::Name, Self::Region, Self::Description];
     const ALL: [Self; 5] = [
+        Self::Chapter,
         Self::Name,
         Self::Region,
-        Self::Chapter,
         Self::Description,
         Self::Favorite,
     ];
@@ -236,6 +243,7 @@ pub(super) struct Layout {
     sort: SceneColumn,
     descending: bool,
     pose_favorites_first: Option<bool>,
+    saved_pose_view: SavedPoseView,
     favorites: Favorites,
     scenes: Vec<Scene>,
     visible: Vec<usize>,
@@ -259,13 +267,14 @@ impl Layout {
             sort: SceneColumn::Chapter,
             descending: false,
             pose_favorites_first: None,
+            saved_pose_view: SavedPoseView::List,
             favorites: Favorites::path()
                 .and_then(|path| Favorites::read(&path))
                 .unwrap_or_default(),
             scenes: character_scenes("PC0002"),
             visible: Vec::new(),
             list_revision: 0,
-            column_widths: [132., 140., 76., FAVORITE_WIDTH],
+            column_widths: [76., 119., 126., FAVORITE_WIDTH],
             pose_favorite_width: FAVORITE_WIDTH,
         };
         layout.refresh();
@@ -335,6 +344,7 @@ impl Layout {
             }
             LayoutMessage::ResizePoseFavorites(width) => self.pose_favorite_width = width,
             LayoutMessage::Page(page) => self.page = page,
+            LayoutMessage::SavedPoseView(view) => self.saved_pose_view = view,
             LayoutMessage::Search(value) => {
                 self.search = value;
                 self.refresh();
@@ -406,7 +416,7 @@ impl Layout {
                     )
                 ]
                 .spacing(4)
-                .width(140),
+                .width(if self.width < 480. { 96 } else { 140 }),
                 column![text("Character model"), model]
                     .spacing(4)
                     .width(Fill),
@@ -435,6 +445,11 @@ impl Layout {
                     Message::Layout(LayoutMessage::Page(page)),
                     label,
                     self.page == page,
+                    if self.width < 450. {
+                        Fill
+                    } else {
+                        Length::Fixed(126.)
+                    },
                 )
             }),
         )
@@ -448,7 +463,7 @@ impl Layout {
         };
         let browser = match self.page {
             Page::Animations => self.animations(ui, studio, list_height),
-            Page::SavedPoses => saved_poses(ui, studio, self, list_height),
+            Page::SavedPoses => saved_poses(ui, studio, self),
             Page::PoseEditor => pose_editor(ui, studio, list_height),
         };
         let browser = container(browser)
@@ -542,6 +557,7 @@ impl Layout {
             .on_input(|value| Message::Layout(LayoutMessage::Search(value)))
             .build();
         // Reserve room for the rightmost text column, table padding, and the list rail.
+        let (min_widths, budget) = column_budget(self.width);
         let widths = fitted_columns(self.column_widths, self.width);
         let width_index = |index| match SceneColumn::ALL[index] {
             SceneColumn::Description => None,
@@ -563,11 +579,11 @@ impl Layout {
                     .clip(true);
                 if let Some(slot) = width_index(index) {
                     let others = widths.iter().sum::<f32>() - widths[slot];
-                    let maximum = (self.width - 224. - others).max(COLUMN_MINIMUMS[slot]);
+                    let maximum = (budget - others).max(min_widths[slot]);
                     let leading = column == SceneColumn::Favorite;
                     let divider = ColumnResize::new(ui.appearance, widths[slot])
                         .leading(leading)
-                        .limits(COLUMN_MINIMUMS[slot], maximum)
+                        .limits(min_widths[slot], maximum)
                         .on_resize(move |value| {
                             Message::Layout(LayoutMessage::ResizeColumn(slot, value))
                         })
@@ -793,26 +809,6 @@ where
     .build()
 }
 
-fn folder_row<'a>(
-    ui: UiContext,
-    path: &'a std::path::Path,
-    folder: Folder,
-) -> Element<'a, Message> {
-    row![
-        container(
-            text(path.display().to_string())
-                .size(12)
-                .wrapping(iced::widget::text::Wrapping::None)
-        )
-        .width(Fill)
-        .clip(true),
-        action_button(ui, "Browse…", Action::Folder(folder), true),
-    ]
-    .spacing(6)
-    .align_y(iced::Alignment::Center)
-    .into()
-}
-
 fn save_folder_row<'a>(
     ui: UiContext,
     path: &std::path::Path,
@@ -831,19 +827,18 @@ fn save_folder_row<'a>(
     .into()
 }
 
-fn saved_poses<'a>(
-    ui: UiContext,
-    studio: &'a Studio,
-    layout: &'a Layout,
-    list_height: f32,
-) -> Element<'a, Message> {
+fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Element<'a, Message> {
     let query = studio.saved_search.trim().to_lowercase();
     let mut matches: Vec<_> = studio
         .poses
         .iter()
         .filter(|pose| pose.name.to_lowercase().contains(&query))
         .collect();
-    if let Some(first) = layout.pose_favorites_first {
+    let favorites_first = match layout.saved_pose_view {
+        SavedPoseView::Grid => Some(true),
+        SavedPoseView::List => layout.pose_favorites_first,
+    };
+    if let Some(first) = favorites_first {
         matches.sort_by_key(|pose| {
             layout
                 .favorites
@@ -851,6 +846,49 @@ fn saved_poses<'a>(
                 != first
         });
     }
+    let results = match layout.saved_pose_view {
+        SavedPoseView::List => saved_pose_list(ui, studio, layout, matches),
+        SavedPoseView::Grid => saved_pose_grid(ui, studio, layout, matches),
+    };
+    column![
+        row![
+            super::path_input::field(ui, &studio.saved_folder, |value| {
+                Message::Action(Action::SavedFolder(value))
+            }),
+            action_button(ui, "Browse…", Action::Folder(Folder::Saved), true),
+        ]
+        .spacing(6)
+        .align_y(iced::Alignment::Center),
+        row![
+            ui.text_input("Search saved poses", &studio.saved_search)
+                .width(Fill)
+                .on_input(|value| Message::Action(Action::SavedSearch(value)))
+                .build(),
+            ui.segmented()
+                .labels(["List", "Grid"])
+                .selected(usize::from(layout.saved_pose_view == SavedPoseView::Grid))
+                .width(112)
+                .feedback(false)
+                .on_select(|index| Message::Layout(LayoutMessage::SavedPoseView(
+                    [SavedPoseView::List, SavedPoseView::Grid][index]
+                )))
+                .build(),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center),
+        results,
+    ]
+    .spacing(8)
+    .height(Fill)
+    .into()
+}
+
+fn saved_pose_list<'a>(
+    ui: UiContext,
+    studio: &'a Studio,
+    layout: &'a Layout,
+    matches: Vec<&'a super::desktop::SavedPose>,
+) -> Element<'a, Message> {
     let indicator = match layout.pose_favorites_first {
         Some(true) => " ▾",
         Some(false) => " ▴",
@@ -888,7 +926,7 @@ fn saved_poses<'a>(
     });
     let results: Element<'_, _> = if matches.is_empty() {
         container(text("No matching saved poses.").size(13))
-            .height(list_height)
+            .height(Fill)
             .padding(8)
             .into()
     } else {
@@ -919,17 +957,102 @@ fn saved_poses<'a>(
         })
         .row_height(ROW_HEIGHT)
         .build();
-        container(list).width(Fill).height(list_height).into()
+        list
     };
-    column![
-        folder_row(ui, &studio.saved_folder, Folder::Saved),
-        ui.text_input("Search saved poses", &studio.saved_search)
-            .on_input(|value| Message::Action(Action::SavedSearch(value)))
-            .build(),
-        DataTable::new(header, results).width(Fill).build(),
-    ]
-    .spacing(8)
-    .into()
+    DataTable::new(header, results)
+        .width(Fill)
+        .height(Fill)
+        .into()
+}
+
+fn saved_pose_grid<'a>(
+    ui: UiContext,
+    studio: &'a Studio,
+    layout: &'a Layout,
+    matches: Vec<&'a super::desktop::SavedPose>,
+) -> Element<'a, Message> {
+    if matches.is_empty() {
+        return container(text("No matching saved poses.").size(13))
+            .height(Fill)
+            .padding(8)
+            .into();
+    }
+    let columns = ((layout.width - 72.) / 164.).floor().clamp(1., 6.) as usize;
+    let tile_row_height = 146.;
+    let enabled = studio.installed && !studio.paused && !studio.busy();
+    let grid = VirtualList::new(
+        ui.appearance,
+        matches.len().div_ceil(columns),
+        0,
+        move |index| {
+            let mut tiles = Row::new().spacing(8).width(Fill).height(tile_row_height);
+            for cell in 0..columns {
+                let tile: Element<'_, _> = if let Some(&pose) = matches.get(index * columns + cell)
+                {
+                    let selected = studio.selected_pose.as_ref() == Some(pose);
+                    let thumbnail: Element<'_, _> = if let Some(path) = &pose.thumbnail {
+                        iced::widget::image(iced::widget::image::Handle::from_path(path))
+                            .width(Fill)
+                            .height(Fill)
+                            .content_fit(iced::ContentFit::Contain)
+                            .into()
+                    } else {
+                        container(text("No thumbnail").size(12).style(move |theme| {
+                            iced::widget::text::Style {
+                                color: Some(color(ui.appearance.tokens(theme).secondary)),
+                            }
+                        }))
+                        .center(Fill)
+                        .into()
+                    };
+                    let content = column![
+                        container(thumbnail).width(Fill).height(90).clip(true),
+                        container(list_text(pose.name.as_str()))
+                            .width(Fill)
+                            .center_y(32)
+                            .padding(iced::Padding {
+                                right: 26.,
+                                ..Default::default()
+                            })
+                            .clip(true),
+                    ]
+                    .spacing(4);
+                    let open = ui
+                        .button(pose.name.as_str())
+                        .content(content)
+                        .width(Fill)
+                        .height(138)
+                        .padding(6)
+                        .enabled(enabled)
+                        .style(move |theme, status| {
+                            ui.appearance.tokens(theme).toggle_button(selected)(theme, status)
+                        })
+                        .on_press(Message::Action(Action::SelectPose(pose.clone())))
+                        .build();
+                    iced::widget::stack![
+                        container(open).width(Fill).clip(true),
+                        container(favorite_button(
+                            ui,
+                            &layout.favorites,
+                            Favorite::Pose(pose.path.clone()),
+                            26.
+                        ))
+                        .padding([12, 7])
+                        .align_right(Fill)
+                        .align_bottom(Fill),
+                    ]
+                    .into()
+                } else {
+                    iced::widget::space().into()
+                };
+                tiles = tiles.push(container(tile).width(Fill).clip(true));
+            }
+            tiles.into()
+        },
+    )
+    .row_height(tile_row_height)
+    .build();
+    grid
 }
 
 fn pose_editor(ui: UiContext, studio: &Studio, list_height: f32) -> Element<'_, Message> {
@@ -1243,13 +1366,15 @@ fn view_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
             ui,
             Message::Action(Action::ModelSliders(true)),
             "Model",
-            studio.model_sliders
+            studio.model_sliders,
+            Length::Fixed(126.),
         ),
         material_tab(
             ui,
             Message::Action(Action::ModelSliders(false)),
             "Camera",
-            !studio.model_sliders
+            !studio.model_sliders,
+            Length::Fixed(126.),
         ),
     ]
     .spacing(6);
@@ -1320,6 +1445,13 @@ fn pose_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
         row![
             check(
                 ui,
+                "Capture pose thumbnail",
+                studio.capture_pose_thumbnail,
+                !studio.busy(),
+                Action::CapturePoseThumbnail
+            ),
+            check(
+                ui,
                 "Enable physics",
                 studio.physics,
                 !studio.busy(),
@@ -1327,7 +1459,8 @@ fn pose_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
             ),
             check(ui, "Enable wind", studio.wind, !studio.busy(), Action::Wind)
         ]
-        .spacing(8),
+        .spacing(8)
+        .wrap(),
         FormField::new(
             ui.appearance,
             "Pose name",
@@ -1581,21 +1714,25 @@ fn icon_button(
         .build()
 }
 
+fn column_budget(width: f32) -> ([f32; 4], f32) {
+    let minimum_total: f32 = COLUMN_MINIMUMS.iter().sum();
+    let reserve = (width - minimum_total).clamp(132., 224.);
+    let budget = (width - reserve).max(0.);
+    let scale = (budget / minimum_total).min(1.);
+    (COLUMN_MINIMUMS.map(|minimum| minimum * scale), budget)
+}
+
 fn fitted_columns(preferred: [f32; 4], width: f32) -> [f32; 4] {
-    let extra: f32 = preferred
-        .iter()
-        .zip(COLUMN_MINIMUMS)
-        .map(|(w, min)| w - min)
-        .sum();
-    let available = (width - 224. - COLUMN_MINIMUMS.iter().sum::<f32>()).max(0.);
+    let (minimums, budget) = column_budget(width);
+    let preferred = std::array::from_fn::<_, 4, _>(|index| preferred[index].max(minimums[index]));
+    let extra: f32 = preferred.iter().zip(minimums).map(|(w, min)| w - min).sum();
+    let available = (budget - minimums.iter().sum::<f32>()).max(0.);
     let scale = if extra > available {
         available / extra
     } else {
         1.
     };
-    std::array::from_fn(|index| {
-        COLUMN_MINIMUMS[index] + (preferred[index] - COLUMN_MINIMUMS[index]) * scale
-    })
+    std::array::from_fn(|index| minimums[index] + (preferred[index] - minimums[index]) * scale)
 }
 
 #[cfg(test)]
@@ -1625,7 +1762,12 @@ mod tests {
 
     #[test]
     fn column_widths_keep_space_for_description_on_a_narrow_window() {
-        let widths = fitted_columns([300., 270., 100., 160.], 620.);
+        let compact = fitted_columns(
+            [76., 119., 126., FAVORITE_WIDTH],
+            super::super::MIN_WINDOW_WIDTH,
+        );
+        assert!(compact.iter().sum::<f32>() <= 228.01);
+        let widths = fitted_columns([100., 300., 270., 160.], 620.);
         assert!(widths.iter().sum::<f32>() <= 396.01);
         assert!(
             widths
@@ -1634,8 +1776,8 @@ mod tests {
                 .all(|(width, min)| *width >= min)
         );
         assert_eq!(
-            fitted_columns([158., 174., 76., 120.], 1180.),
-            [158., 174., 76., 120.]
+            fitted_columns([76., 158., 174., 120.], 1180.),
+            [76., 158., 174., 120.]
         );
         assert!(
             character_scenes("PC0002")
@@ -1650,6 +1792,7 @@ fn material_tab(
     message: Message,
     label: &'static str,
     selected: bool,
+    width: Length,
 ) -> Element<'static, Message> {
     let indicator = container(iced::widget::space().width(Fill).height(3)).style(move |theme| {
         container::Style {
@@ -1661,7 +1804,7 @@ fn material_tab(
         container(text(label).size(13)).center_x(Fill).center_y(37),
         indicator,
     ]
-    .width(126);
+    .width(width);
     let tab = button(content)
         .padding(0)
         .on_press(message)
