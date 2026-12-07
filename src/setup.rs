@@ -3,7 +3,10 @@ use super::{
     Message, Studio,
     desktop::{self, Desktop},
 };
-use crate::settings::{Change, Controls, Preferences};
+use crate::{
+    settings::{Change, Controls, Preferences},
+    updates,
+};
 use iced::{
     Element, Fill, Subscription, Task,
     widget::{column, container, row, scrollable, text},
@@ -87,6 +90,7 @@ pub(super) struct App {
     setup: Setup,
     settings: Controls,
     settings_error: Option<String>,
+    update_handoff: updates::Handoff,
 }
 
 impl App {
@@ -95,6 +99,7 @@ impl App {
         game: Option<PathBuf>,
         preferences: Preferences,
         settings_error: Option<String>,
+        update_handoff: updates::Handoff,
     ) -> (Self, Task<Message>) {
         let mut setup = Setup {
             resources,
@@ -105,7 +110,12 @@ impl App {
             auto_attach_attempted: false,
             notice: String::new(),
         };
-        let task = setup.start(Job::Initial);
+        let initial_update_check = if preferences.update_mode == updates::Mode::Manual {
+            Task::none()
+        } else {
+            Task::done(Message::Update(updates::Message::Check(false)))
+        };
+        let task = Task::batch([setup.start(Job::Initial), initial_update_check]);
         (
             Self {
                 studio: None,
@@ -113,6 +123,7 @@ impl App {
                 setup,
                 settings: Controls::new(preferences),
                 settings_error,
+                update_handoff,
             },
             task,
         )
@@ -123,13 +134,30 @@ impl App {
             studio.view(&self.settings)
         } else {
             self.setup
-                .view(&self.settings.preferences, self.settings_error.as_deref())
+                .view(&self.settings, self.settings_error.as_deref())
         }
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         if let Message::Settings(change) = message {
             return self.change_settings(change);
+        }
+        if let Message::Update(update) = message {
+            return self.update_release(update);
+        }
+        if matches!(message, Message::CloseWindow(_))
+            && (self.studio.is_some() || !self.setup.working)
+            && self.settings.preferences.update_mode == updates::Mode::Update
+        {
+            let mut pending = self.update_handoff.lock().unwrap();
+            if pending.is_none()
+                && let Some(prepared) = self.settings.updates.prepared.take()
+            {
+                *pending = Some(updates::Install {
+                    prepared,
+                    restart: false,
+                });
+            }
         }
         if self.studio.is_some() {
             if matches!(
@@ -260,6 +288,7 @@ impl App {
             }
             Change::ConfirmDelete(value) => p.confirm_delete = value,
             Change::AlternatingRows(value) => p.alternating_rows = value,
+            Change::UpdateMode(mode) => p.update_mode = mode,
             Change::Restore => {
                 *p = Preferences {
                     remake_directory: previous.remake_directory.clone(),
@@ -279,13 +308,126 @@ impl App {
         }
         let level = p.level();
         let level_changed = previous.always_on_top != p.always_on_top;
+        let update_mode = p.update_mode;
+        let update_mode_changed = previous.update_mode != update_mode;
         self.save_preferences(previous);
-        if level_changed {
+        let updater = if update_mode_changed && update_mode != updates::Mode::Manual {
+            if update_mode == updates::Mode::Update && self.settings.updates.release.is_some() {
+                self.download_update(false)
+            } else {
+                Task::done(Message::Update(updates::Message::Check(false)))
+            }
+        } else {
+            Task::none()
+        };
+        let window = if level_changed {
             iced::window::latest()
                 .then(move |id| id.map_or_else(Task::none, |id| iced::window::set_level(id, level)))
         } else {
             Task::none()
+        };
+        Task::batch([window, updater])
+    }
+
+    fn update_release(&mut self, message: updates::Message) -> Task<Message> {
+        use updates::{Message as Update, Mode};
+        let mode = self.settings.preferences.update_mode;
+        let state = &mut self.settings.updates;
+        match message {
+            Update::Check(manual)
+                if !state.busy && state.prepared.is_none() && (manual || mode != Mode::Manual) =>
+            {
+                state.busy = true;
+                state.status = "Checking for updates…".into();
+                return desktop::worker(
+                    move || (updates::check(), manual),
+                    |(result, manual)| Message::Update(Update::Checked(result, manual)),
+                );
+            }
+            Update::Checked(result, manual) => {
+                state.busy = false;
+                match result {
+                    Ok(Some(release)) => {
+                        state.status = format!("{} is available.", release.tag);
+                        state.release = Some(release);
+                        if !manual && mode == Mode::Update {
+                            return self.download_update(false);
+                        }
+                    }
+                    Ok(None) => {
+                        state.release = None;
+                        state.prepared = None;
+                        state.status = "rePoser is up to date.".into();
+                    }
+                    Err(error) => state.status = format!("Could not check for updates. {error}"),
+                }
+            }
+            Update::Install => return self.download_update(true),
+            Update::Downloaded(result, restart) => {
+                state.busy = false;
+                match result {
+                    Ok(prepared) => {
+                        state.prepared = Some(prepared);
+                        state.restart_requested = restart;
+                        state.status = if mode == Mode::Update && !restart && self.studio.is_some()
+                        {
+                            "Update ready. It will install when you close rePoser.".into()
+                        } else {
+                            "Update ready.".into()
+                        };
+                        return Task::done(Message::Update(Update::ApplyWhenIdle));
+                    }
+                    Err(error) => state.status = format!("Could not download update. {error}"),
+                }
+            }
+            Update::ApplyWhenIdle if self.should_restart_for_update() => {
+                return iced::window::latest().map(|id| Message::Update(Update::Restart(id)));
+            }
+            Update::Restart(Some(id)) if self.should_restart_for_update() => {
+                let state = &mut self.settings.updates;
+                if let Some(prepared) = state.prepared.take() {
+                    state.busy = true;
+                    state.status = "Restarting rePoser…".into();
+                    *self.update_handoff.lock().unwrap() = Some(updates::Install {
+                        prepared,
+                        restart: true,
+                    });
+                    return self.update(Message::CloseWindow(id));
+                }
+            }
+            _ => {}
         }
+        Task::none()
+    }
+
+    fn should_restart_for_update(&self) -> bool {
+        let state = &self.settings.updates;
+        state.prepared.is_some()
+            && !state.busy
+            && (self.studio.is_some() || !self.setup.working)
+            && (state.restart_requested
+                || (self.settings.preferences.update_mode == updates::Mode::Update
+                    && self.studio.is_none()))
+    }
+
+    fn download_update(&mut self, restart: bool) -> Task<Message> {
+        let state = &mut self.settings.updates;
+        if state.busy {
+            return Task::none();
+        }
+        if state.prepared.is_some() {
+            state.restart_requested |= restart;
+            return Task::done(Message::Update(updates::Message::ApplyWhenIdle));
+        }
+        if let Some(release) = state.release.clone() {
+            state.busy = true;
+            state.status = format!("Downloading {}…", release.tag);
+            return desktop::worker(
+                move || (updates::download(release), restart),
+                |(result, restart)| Message::Update(updates::Message::Downloaded(result, restart)),
+            );
+        }
+        Task::none()
     }
 
     fn save_preferences(&mut self, previous: Preferences) {
@@ -307,15 +449,29 @@ impl App {
             || iced::window::close_requests().map(Message::CloseWindow),
             |studio| studio.subscription(),
         );
-        if self.setup.detected.game.is_some() && !self.setup.working {
-            Subscription::batch([
-                current,
-                iced::time::every(std::time::Duration::from_millis(500))
-                    .map(|_| Message::Setup(SetupMessage::PollGame)),
-            ])
+        let game = if self.setup.detected.game.is_some() && !self.setup.working {
+            iced::time::every(std::time::Duration::from_millis(500))
+                .map(|_| Message::Setup(SetupMessage::PollGame))
         } else {
-            current
-        }
+            Subscription::none()
+        };
+        let check = if self.settings.preferences.update_mode != updates::Mode::Manual {
+            iced::time::every(updates::CHECK_INTERVAL)
+                .map(|_| Message::Update(updates::Message::Check(false)))
+        } else {
+            Subscription::none()
+        };
+        let apply = if self.settings.updates.prepared.is_some()
+            && (self.settings.updates.restart_requested
+                || (self.settings.preferences.update_mode == updates::Mode::Update
+                    && self.studio.is_none()))
+        {
+            iced::time::every(std::time::Duration::from_secs(1))
+                .map(|_| Message::Update(updates::Message::ApplyWhenIdle))
+        } else {
+            Subscription::none()
+        };
+        Subscription::batch([current, game, check, apply])
     }
 
     fn scope_studio_task(&self, task: Task<Message>) -> Task<Message> {
@@ -477,13 +633,14 @@ impl Setup {
 
     fn view<'a>(
         &'a self,
-        preferences: &'a Preferences,
+        settings: &'a Controls,
         settings_error: Option<&'a str>,
     ) -> Element<'a, Message> {
         let ui = UiContext::new(
             Appearance::themed(iced::Font::DEFAULT, palette::from_theme),
             Policy::detect(),
         );
+        let preferences = &settings.preferences;
         let game = self.detected.game.as_deref();
         let bundled = crate::standalone::available();
         let needs_bridge = self.detected.needs_bridge();
@@ -589,7 +746,12 @@ impl Setup {
             .padding(16)
             .width(Fill)
             .into();
-        let mut content = column![text(super::APP_NAME).size(28), panel].spacing(16);
+        let header = row![
+            text(super::APP_NAME).size(28).width(Fill),
+            settings.button(ui)
+        ]
+        .align_y(iced::Center);
+        let mut content = column![header, panel].spacing(16);
         if !bundled && !self.detected.existing_ue4ss {
             content = content.push(text("This build has no bundled UE4SS runtime."));
         }

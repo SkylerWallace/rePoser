@@ -1,6 +1,6 @@
 use std::{fmt::Write, fs, io, path::PathBuf};
 
-use crate::{desktop, workflow};
+use crate::{desktop, updates, workflow};
 
 macro_rules! preferences {
     ($($field:ident: $ty:ty = $default:expr),* $(,)?) => {
@@ -57,6 +57,7 @@ pub(super) const MAX_WIDTH: u32 = 7680;
 
 preferences! {
     always_on_top: bool = true,
+    update_mode: updates::Mode = updates::Mode::default(),
     startup_width: u32 = crate::STUDIO_WIDTH as u32,
     confirm_delete: bool = true,
     alternating_rows: bool = true,
@@ -127,6 +128,7 @@ pub(super) enum Change {
     Width(String),
     ConfirmDelete(bool),
     AlternatingRows(bool),
+    UpdateMode(updates::Mode),
     Restore,
 }
 
@@ -134,6 +136,7 @@ pub(super) struct Controls {
     pub preferences: Preferences,
     pub open: bool,
     pub width: String,
+    pub updates: updates::Controls,
 }
 
 impl Controls {
@@ -142,6 +145,7 @@ impl Controls {
             width: preferences.startup_width.to_string(),
             preferences,
             open: false,
+            updates: updates::Controls::default(),
         }
     }
 
@@ -151,7 +155,9 @@ impl Controls {
             Fill,
             widget::{column, container, image, row, svg, text},
         };
-        use sk_iced::components::{ButtonTone, Panel, Popup, SettingsCard};
+        use sk_iced::components::{
+            ButtonTone, Dropdown, Panel, Popup, SettingsCard, Surface, SurfaceRole,
+        };
         let switch = |label, checked, change: fn(bool) -> Change| {
             let control = row![
                 text(if checked { "On" } else { "Off" }).size(12).width(24),
@@ -191,6 +197,67 @@ impl Controls {
                 p.alternating_rows,
                 Change::AlternatingRows
             ),
+            Surface::new(
+                ui.appearance,
+                container(
+                    column![
+                        row![
+                            text(concat!("Updates · v", env!("CARGO_PKG_VERSION")))
+                                .size(14)
+                                .font(iced::Font {
+                                    weight: iced::font::Weight::Semibold,
+                                    ..ui.appearance.font
+                                })
+                                .width(Fill),
+                            ui.button("Check for updates")
+                                .content(
+                                    row![
+                                        svg(svg::Handle::from_memory(
+                                            include_bytes!("icons/update.svg").as_slice()
+                                        ))
+                                        .width(16)
+                                        .height(16)
+                                        .style(
+                                            move |theme, _| svg::Style {
+                                                color: Some(sk_iced::theme::color(
+                                                    ui.appearance.tokens(theme).text
+                                                )),
+                                            }
+                                        ),
+                                        text("Check for updates").size(13),
+                                    ]
+                                    .spacing(6)
+                                    .align_y(iced::Center)
+                                )
+                                .enabled(!self.updates.busy && self.updates.prepared.is_none())
+                                .on_press(Message::Update(updates::Message::Check(true)))
+                                .build(),
+                        ]
+                        .spacing(6)
+                        .align_y(iced::Center),
+                        Dropdown::new(
+                            ui.appearance,
+                            updates::Mode::ALL.to_vec(),
+                            Some(p.update_mode),
+                            |mode| Message::Settings(Change::UpdateMode(mode))
+                        )
+                        .width(Fill)
+                        .build(),
+                        self.updates.release.is_some().then(|| ui
+                            .button("Update & restart")
+                            .tone(ButtonTone::Important)
+                            .enabled(!self.updates.busy)
+                            .on_press(Message::Update(updates::Message::Install))
+                            .build()),
+                        (!self.updates.status.is_empty())
+                            .then(|| text(&self.updates.status).size(12)),
+                    ]
+                    .spacing(6)
+                )
+                .padding(10)
+                .width(Fill)
+            )
+            .role(SurfaceRole::SettingsCard),
             ui.button("Restore default settings")
                 .content(
                     row![
@@ -215,13 +282,36 @@ impl Controls {
         let panel = Panel::new(ui.appearance, body).padding(12).width(Fill);
         let button = ui
             .button("Settings")
-            .content(container(image(gear()).width(16).height(16)).center(Fill))
+            .content(
+                container(
+                    row![
+                        image(gear()).width(16).height(16),
+                        (p.update_mode == updates::Mode::Check && self.updates.release.is_some())
+                            .then(|| text("•").size(16).style(move |theme| {
+                                iced::widget::text::Style {
+                                    color: Some(sk_iced::theme::color(
+                                        ui.appearance.tokens(theme).accent,
+                                    )),
+                                }
+                            })),
+                    ]
+                    .spacing(2)
+                    .align_y(iced::Center),
+                )
+                .center(Fill),
+            )
             .tone(if self.open {
                 ButtonTone::Important
             } else {
                 ButtonTone::Default
             })
-            .width(28)
+            .width(
+                if p.update_mode == updates::Mode::Check && self.updates.release.is_some() {
+                    34
+                } else {
+                    28
+                },
+            )
             .height(28)
             .padding(0)
             .on_press(Message::Settings(Change::Toggle))
@@ -254,6 +344,7 @@ mod tests {
     #[test]
     fn preferences_round_trip_with_windows_paths_and_nondefault_choices() {
         let prefs = Preferences {
+            update_mode: updates::Mode::Manual,
             always_on_top: false,
             startup_width: 440,
             confirm_delete: false,

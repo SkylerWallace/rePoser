@@ -13,6 +13,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 image = { version = "=0.25.6", default-features = false, features = ["png"] }
 rfd = { version = "0.15", default-features = false }
 serde_json = "1"
+sha2 = "=0.10.9"
+ureq = "=2.12.1"
 tempfile = "3"
 walkdir = "2"
 winreg = "0.55"

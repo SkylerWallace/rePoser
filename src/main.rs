@@ -17,6 +17,7 @@ mod scene_timing;
 mod settings;
 mod setup;
 mod standalone;
+mod updates;
 mod uuu_pose;
 mod workflow;
 
@@ -117,6 +118,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Some(format!("Could not read settings. {error}")),
         ),
     };
+    let handoff = updates::Handoff::default();
+    let update_handoff = handoff.clone();
     let startup_width = preferences.startup_width as f32;
     let level = preferences.level();
     iced::application(
@@ -126,6 +129,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 game.clone(),
                 preferences.clone(),
                 settings_error.clone(),
+                update_handoff.clone(),
             )
         },
         setup::App::update,
@@ -144,6 +148,17 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     })
     .subscription(setup::App::subscription)
     .run()?;
+    let pending = handoff.lock().unwrap().take();
+    if let Some(update) = pending {
+        let exe = env::current_exe()?;
+        let backup = updates::install(&update.prepared, &exe).map_err(|error| {
+            std::io::Error::other(format!("Could not install rePoser update. {error}"))
+        })?;
+        drop(_instance);
+        if update.restart {
+            updates::restart(&exe, &backup)?;
+        }
+    }
     Ok(())
 }
 
@@ -151,6 +166,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
 enum Message {
     Setup(setup::SetupMessage),
     Settings(settings::Change),
+    Update(updates::Message),
     StudioTask(u64, Box<Message>),
     Layout(LayoutMessage),
     Mesh(String),

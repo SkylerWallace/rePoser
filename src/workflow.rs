@@ -1079,6 +1079,7 @@ impl Studio {
             Message::CameraInput(input) => self.camera_input(input),
             Message::CameraTick => self.move_camera(),
             Message::AnimationFrame(now) => self.animation_frame = now,
+            Message::Update(_) => {}
         }
         Task::none()
     }

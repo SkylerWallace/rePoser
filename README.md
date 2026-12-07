@@ -12,6 +12,12 @@ rePoser is a Windows tool for previewing cutscene animations, saving character p
 
 The standalone EXE includes UE4SS and the Lua bridge. It extracts its runtime under `%LOCALAPPDATA%\rePoser`. If an existing UE4SS needs the bridge, rePoser offers to add it and start Rebirth. Save your game before choosing the restart action. rePoser adds a small Lua loader and enable marker to the existing Mods folder and backs up a previous rePoser script to app data. Existing mods stay enabled. The bundled 1.005 configuration was verified on Steam.
 
+## Updates
+
+Open **Settings** to check for updates or choose **Update & restart**. **Check automatically** is the default. rePoser checks GitHub at startup and every six hours while open and shows a badge on Settings when a release is available. **Update automatically** installs and restarts from the setup screen, or installs when you close an open Studio session. **Manual** checks only when you click **Check for updates**.
+
+rePoser verifies the standalone executable against the SHA-256 digest published with the GitHub release. It replaces the executable in place and keeps the previous copy beside it as `rePoser.exe.reposer-backup`.
+
 ## Using rePoser
 
 See the [rePoser guide](rePoser.md) for controls. With Rebirth and the rePoser bridge running, the selected character's default outfit opens automatically. Select a cutscene or saved pose to load it, then choose a frame using the timeline and transport controls. After attaching rePoser, press **Ctrl+Alt+F10** in Rebirth to launch or restore it.
