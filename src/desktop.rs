@@ -45,6 +45,7 @@ pub struct SavedPose {
     pub name: String,
     pub path: PathBuf,
     pub thumbnail: Option<PathBuf>,
+    pub modified: Option<std::time::SystemTime>,
 }
 
 pub fn saved_poses(folder: &Path, character: &str) -> Vec<SavedPose> {
@@ -67,11 +68,16 @@ pub fn saved_poses(folder: &Path, character: &str) -> Vec<SavedPose> {
             let header = rows.next()?.ok()?;
             let thumbnail = pose_thumbnail_path(&path);
             let thumbnail = thumbnail.is_file().then_some(thumbnail);
+            let modified = file
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok();
             if super::uuu_pose::is_uuu(&path) {
                 return super::uuu_pose::has_header(&header).then_some(SavedPose {
                     name,
                     path,
                     thumbnail,
+                    modified,
                 });
             }
             if header != super::uuu_pose::TSV_HEADER || rows.next()?.ok()?.is_empty() {
@@ -95,6 +101,7 @@ pub fn saved_poses(folder: &Path, character: &str) -> Vec<SavedPose> {
                 name,
                 path,
                 thumbnail,
+                modified,
             })
         })
         .collect();
@@ -110,6 +117,130 @@ fn sidecar(p: &Path, suffix: &str) -> PathBuf {
 
 pub fn pose_thumbnail_path(pose: &Path) -> PathBuf {
     sidecar(pose, ".png")
+}
+
+fn pose_files(pose: &Path) -> impl Iterator<Item = (&'static str, PathBuf)> {
+    ["", ".png", ".metadata.tsv", ".scene.tsv"]
+        .into_iter()
+        .map(|suffix| (suffix, sidecar(pose, suffix)))
+        .filter(|(suffix, path)| suffix.is_empty() || path.is_file())
+}
+
+pub fn rename_pose(pose: &Path, stem: &str) -> io::Result<PathBuf> {
+    let stem = stem.trim();
+    if stem.is_empty()
+        || stem.ends_with('.')
+        || stem
+            .chars()
+            .any(|ch| ch.is_control() || r#"\/:*?"<>|"#.contains(ch))
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Enter a valid file name.",
+        ));
+    }
+    let extension = pose
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .ok_or_else(|| io::Error::other("Pose extension is missing."))?;
+    let target = pose.with_file_name(format!("{stem}.{extension}"));
+    if target == pose {
+        return Ok(target);
+    }
+    for suffix in ["", ".png", ".metadata.tsv", ".scene.tsv"] {
+        if sidecar(&target, suffix).exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "A pose or sidecar with that name already exists.",
+            ));
+        }
+    }
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for (suffix, from) in pose_files(pose) {
+        let to = sidecar(&target, suffix);
+        if let Err(error) = move_pose_file(&from, &to) {
+            let mut rollback_error = None;
+            for (original, renamed) in moved.into_iter().rev() {
+                if let Err(rollback) = move_pose_file(&renamed, &original) {
+                    rollback_error = Some(rollback);
+                }
+            }
+            if let Some(rollback) = rollback_error {
+                return Err(io::Error::other(format!(
+                    "{error}; could not undo rename: {rollback}"
+                )));
+            }
+            return Err(error);
+        }
+        moved.push((from, to));
+    }
+    Ok(target)
+}
+
+fn move_pose_file(from: &Path, to: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::MoveFileW;
+    if unsafe {
+        MoveFileW(
+            wide(from.as_os_str()).as_ptr(),
+            wide(to.as_os_str()).as_ptr(),
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub fn delete_poses(poses: &[PathBuf], permanent: bool) -> io::Result<()> {
+    let paths: Vec<_> = poses
+        .iter()
+        .flat_map(|pose| pose_files(pose).map(|(_, path)| path))
+        .collect();
+    if permanent {
+        for path in paths {
+            fs::remove_file(path)?;
+        }
+        return Ok(());
+    }
+    recycle_poses(&paths)
+}
+
+fn recycle_poses(paths: &[PathBuf]) -> io::Result<()> {
+    use windows_sys::Win32::{Storage::FileSystem::GetDriveTypeW, UI::Shell::*};
+    let mut names = Vec::new();
+    for path in paths {
+        if !fs::symlink_metadata(path)?.is_file() {
+            return Err(io::Error::other(
+                "The selected pose or sidecar is no longer a regular file.",
+            ));
+        }
+        let absolute = std::path::absolute(path)?;
+        let display = absolute.to_string_lossy().replace('/', "\\");
+        let plain = display.strip_prefix(r"\\?\").unwrap_or(&display);
+        let root = plain.get(..3).filter(|root| root.ends_with(":\\"));
+        if !root.is_some_and(|root| unsafe {
+            GetDriveTypeW(wide(std::ffi::OsStr::new(root)).as_ptr()) == 3
+        }) {
+            return Err(io::Error::other(
+                "Recycle Bin is unavailable on this drive.",
+            ));
+        }
+        names.extend(wide(std::ffi::OsStr::new(plain)));
+    }
+    names.push(0);
+    let mut operation: SHFILEOPSTRUCTW = unsafe { std::mem::zeroed() };
+    operation.wFunc = FO_DELETE;
+    operation.pFrom = names.as_ptr();
+    operation.fFlags =
+        (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WANTNUKEWARNING)
+            as u16;
+    let result = unsafe { SHFileOperationW(&mut operation) };
+    if result != 0 || operation.fAnyOperationsAborted != 0 {
+        return Err(io::Error::other(format!(
+            "Recycle operation cancelled or failed ({result})."
+        )));
+    }
+    Ok(())
 }
 
 pub fn stage_pose(source: &Path, target: &Path) -> io::Result<()> {
@@ -178,6 +309,21 @@ pub fn save_pose_snapshot(target: &Path, snapshot: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renaming_preserves_pose_extension_and_moves_all_sidecars() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = folder.path().join("old.uupose");
+        let new = folder.path().join("new.uupose");
+        for suffix in ["", ".png", ".metadata.tsv", ".scene.tsv"] {
+            fs::write(sidecar(&old, suffix), suffix).unwrap();
+        }
+        assert_eq!(rename_pose(&old, "new").unwrap(), new);
+        for suffix in ["", ".png", ".metadata.tsv", ".scene.tsv"] {
+            assert!(!sidecar(&old, suffix).exists());
+            assert_eq!(fs::read_to_string(sidecar(&new, suffix)).unwrap(), suffix);
+        }
+    }
 
     #[test]
     fn discovers_png_sidecars_for_both_uuu_pose_extensions() {

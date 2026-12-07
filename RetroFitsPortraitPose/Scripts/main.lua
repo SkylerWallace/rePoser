@@ -1848,6 +1848,7 @@ if commandPath then
                 "reference_pose", "session_cleanup", "view_controls_v2", "view_controls_v3",
                 "lighting_presets_v1", "lighting_presets_v2",
                 "pose_editor_v2",
+                "title_menu_v1",
             }
         end
         assert(character and character:match("^PC%d%d%d%d$"), "Select a character")
@@ -3413,22 +3414,42 @@ if commandPath then
         return {}
     end
 
+    local function hideWidget(state, widget, hidden, transparent)
+        local visibility = widget:GetVisibility()
+        local opacity = transparent and widget.RenderOpacity or false
+        if (visibility == 1 or visibility == 2) and (not transparent or opacity == 0) then return end
+        local address = widget:GetAddress()
+        if not state.widgets[address] then
+            state.widgets[address] = {widget, visibility, opacity, hidden}
+            print(prefix .. "Studio hid " .. widget:GetFullName() .. "\n")
+        end
+        if visibility ~= hidden then widget:SetVisibility(hidden) end
+        if transparent and opacity ~= 0 then widget:SetRenderOpacity(0) end
+    end
+
+    local titleClasses = {
+        "GameTitle_C", "Startmenu_00_C", "Startmenu_btn00_C",
+        "Startmenu_BtnLight_C", "Startmenu_TitleDeco_C",
+    }
+    local function hideTitleMenu(state)
+        -- The title options are separate UMG objects owned by the game instance.
+        -- Restrict changes to live instances, including the button effects in their widget trees.
+        for _, class in ipairs(titleClasses) do
+            for _, widget in ipairs(FindAllOf(class) or {}) do
+                if valid(widget) and widget:GetFullName():find(":BP_EndGameInstance_C_", 1, true) then
+                    hideWidget(state, widget, 1, true)
+                end
+            end
+        end
+    end
+
     local function hideGameUi(state, controller)
         local hud = valid(controller) and controller.MyHUD
         if valid(hud) and hud.bShowHUD == true then
             state.huds[hud:GetAddress()] = hud
             hud.bShowHUD = false
         end
-        local function hideWidget(widget)
-            local visibility = widget:GetVisibility()
-            if visibility == 1 or visibility == 2 then return end
-            local address = widget:GetAddress()
-            if not state.widgets[address] then
-                state.widgets[address] = {widget, visibility}
-                print(prefix .. "Studio hid " .. widget:GetFullName() .. "\n")
-            end
-            widget:SetVisibility(2)
-        end
+        hideTitleMenu(state)
         local widgetLibrary = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
         local widgetClass = StaticFindObject("/Script/UMG.UserWidget")
         if valid(controller) and valid(widgetLibrary) and valid(widgetClass)
@@ -3436,13 +3457,8 @@ if commandPath then
             local widgets = {}
             widgetLibrary:GetAllWidgetsOfClass(controller, widgets, widgetClass, true)
             for _, widget in ipairs(widgets) do
-                if valid(widget) then hideWidget(widget) end
+                if valid(widget) then hideWidget(state, widget, 2, false) end
             end
-        end
-        -- The title widget is hosted by EndGameInstance and does not report
-        -- IsInViewport even while its menu is on screen.
-        for _, widget in ipairs(FindAllOf("GameTitle_C") or {}) do
-            if valid(widget) and widget:GetFullName():find("GameInstance", 1, true) then hideWidget(widget) end
         end
     end
 
@@ -3452,8 +3468,10 @@ if commandPath then
         end
         local restored = 0
         for _, entry in pairs(state.widgets) do
-            if valid(entry[1]) and entry[1]:GetVisibility() == 2 then
-                entry[1]:SetVisibility(entry[2])
+            local widget, visibility, opacity, hidden = table.unpack(entry)
+            if valid(widget) then
+                if widget:GetVisibility() == hidden then widget:SetVisibility(visibility) end
+                if type(opacity) == "number" and widget.RenderOpacity == 0 then widget:SetRenderOpacity(opacity) end
                 restored = restored + 1
             end
         end
@@ -3461,14 +3479,16 @@ if commandPath then
     end
 
     local liveGameUi
-    local function setPreviewUi(mode)
+    local function setPreviewUi(mode, titleOnly)
         assert(mode == "hide" or mode == "show", "Choose hide or show for the game UI")
-        if mode == "show" then
+        if mode == "show" or (liveGameUi and liveGameUi.titleOnly ~= titleOnly) then
             local state = liveGameUi
             liveGameUi = nil
             if state then restoreGameUi(state) end
-        elseif not liveGameUi then
-            local state = {huds = {}, widgets = {}, expires = os.time() + 15}
+        end
+        if mode == "show" then return {mode} end
+        if not liveGameUi then
+            local state = {huds = {}, widgets = {}, expires = os.time() + 15, titleOnly = titleOnly}
             local function refresh()
                 if liveGameUi ~= state then return end
                 if os.time() >= state.expires then
@@ -3476,7 +3496,12 @@ if commandPath then
                     restoreGameUi(state)
                     return
                 end
-                local ok, failure = pcall(hideGameUi, state, UEHelpers.GetPlayerController())
+                local ok, failure
+                if state.titleOnly then
+                    ok, failure = pcall(hideTitleMenu, state)
+                else
+                    ok, failure = pcall(hideGameUi, state, UEHelpers.GetPlayerController())
+                end
                 if not ok then
                     liveGameUi = nil
                     restoreGameUi(state)
@@ -3497,7 +3522,8 @@ if commandPath then
         return {mode}
     end
 
-    studioActions.preview_ui = setPreviewUi
+    studioActions.preview_ui = function(mode) return setPreviewUi(mode, false) end
+    studioActions.title_menu = function(mode) return setPreviewUi(mode, true) end
     studioActions.end_studio = function()
         scrubSession = nil
         studioFov = 45
@@ -3576,7 +3602,7 @@ if commandPath then
     end
 
     local function hideScreenshotUi(view, controller, id)
-        if liveGameUi then return end
+        if liveGameUi and not liveGameUi.titleOnly then return end
         local state = {huds = {}, widgets = {}}
         view.uiShotId = id
         view.restoreScreenshotUi = function()

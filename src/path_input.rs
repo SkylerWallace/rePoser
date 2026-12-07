@@ -18,6 +18,7 @@ pub(super) fn field<'a>(
     ui: UiContext,
     path: &Path,
     edit: impl Fn(String) -> Message + 'a,
+    submit: Option<Message>,
 ) -> Element<'a, Message> {
     let value = path.to_string_lossy().into_owned();
     let input = ui
@@ -26,6 +27,7 @@ pub(super) fn field<'a>(
         .size(PATH_TEXT_SIZE)
         .width(Fill)
         .on_input(edit)
+        .on_submit_maybe(submit)
         .style(move |theme, status| {
             let tokens = ui.appearance.tokens(theme);
             let focused = matches!(status, text_input::Status::Focused { .. });

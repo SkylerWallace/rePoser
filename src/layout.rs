@@ -1,6 +1,9 @@
 use super::{
     Message, Studio,
-    workflow::{Action, CHARACTERS, DEFAULT_TRACKING, FOV_RANGE, Folder, LIGHTING, TRACKING_MODES},
+    workflow::{
+        Action, CHARACTERS, DEFAULT_TRACKING, FOV_RANGE, Folder, LIGHTING, SavedNavigation,
+        TRACKING_MODES,
+    },
 };
 use iced::{
     Element, Fill, Length,
@@ -211,12 +214,18 @@ impl Favorites {
     }
 
     fn toggle(&mut self, path: &std::path::Path, favorite: &Favorite) -> io::Result<()> {
+        self.edit(path, |updated| {
+            let (group, key) = favorite.key();
+            let entries = updated.0.entry(group.into()).or_default();
+            if !entries.remove(key.as_ref()) {
+                entries.insert(key.into_owned());
+            }
+        })
+    }
+
+    fn edit(&mut self, path: &std::path::Path, edit: impl FnOnce(&mut Self)) -> io::Result<()> {
         let mut updated = Self::read(path)?;
-        let (group, key) = favorite.key();
-        let entries = updated.0.entry(group.into()).or_default();
-        if !entries.remove(key.as_ref()) {
-            entries.insert(key.into_owned());
-        }
+        edit(&mut updated);
         let directory = path.parent().expect("favorites file has an app directory");
         fs::create_dir_all(directory)?;
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
@@ -253,6 +262,29 @@ pub(super) struct Layout {
 }
 
 impl Layout {
+    pub(super) fn browsing_poses(&self) -> bool {
+        self.page == Page::SavedPoses
+    }
+
+    pub(super) fn pose_is_favorite(&self, path: &std::path::Path) -> bool {
+        self.favorites
+            .contains("saved_poses", &path.to_string_lossy())
+    }
+
+    pub(super) fn edit_pose_favorites(
+        &mut self,
+        remove: &[PathBuf],
+        add: &[PathBuf],
+    ) -> io::Result<()> {
+        self.favorites.edit(&Favorites::path()?, |favorites| {
+            let poses = favorites.0.entry("saved_poses".into()).or_default();
+            for path in remove {
+                poses.remove(path.to_string_lossy().as_ref());
+            }
+            poses.extend(add.iter().map(|path| path.to_string_lossy().into_owned()));
+        })
+    }
+
     pub(super) fn editing_pose(&self) -> bool {
         self.page == Page::PoseEditor
     }
@@ -491,7 +523,7 @@ impl Layout {
         ]
         .spacing(12)
         .padding(PAGE_GUTTER);
-        column![
+        let base = column![
             ScrollArea::new(ui.appearance, body)
                 .height(Fill)
                 .width(Fill)
@@ -501,7 +533,12 @@ impl Layout {
             activity_footer(ui, studio),
         ]
         .height(Fill)
-        .into()
+        .into();
+        if self.browsing_poses() {
+            super::pose_menu::shell(base, ui, studio)
+        } else {
+            base
+        }
     }
 
     fn settings_card<'a>(
@@ -818,7 +855,7 @@ fn save_folder_row<'a>(
 ) -> Element<'a, Message> {
     row![
         text("Save to").size(13),
-        super::path_input::field(ui, path, move |value| Message::Action(edit(value))),
+        super::path_input::field(ui, path, move |value| Message::Action(edit(value)), None),
         action_button(ui, "Browse…", Action::Folder(folder), true),
         save,
     ]
@@ -827,7 +864,10 @@ fn save_folder_row<'a>(
     .into()
 }
 
-fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Element<'a, Message> {
+pub(super) fn visible_saved_poses<'a>(
+    studio: &'a Studio,
+    layout: &Layout,
+) -> Vec<&'a super::desktop::SavedPose> {
     let query = studio.saved_search.trim().to_lowercase();
     let mut matches: Vec<_> = studio
         .poses
@@ -846,16 +886,80 @@ fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Ele
                 != first
         });
     }
+    matches
+}
+
+fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Element<'a, Message> {
+    let matches = visible_saved_poses(studio, layout);
     let results = match layout.saved_pose_view {
         SavedPoseView::List => saved_pose_list(ui, studio, layout, matches),
         SavedPoseView::Grid => saved_pose_grid(ui, studio, layout, matches),
     };
+    let navigate = |action| Message::Action(Action::NavigateSaved(action));
+    let nav_button = |icon: &'static str, label: &'static str, action, enabled: bool| {
+        use sk_iced::animation::feedback::RefreshIcon;
+        use sk_iced::components::ButtonLayout;
+
+        let (content, refresh): (Element<'_, Message>, _) = if icon == "↻" {
+            (
+                iced::widget::Space::new().width(12).height(16).into(),
+                RefreshIcon::Center,
+            )
+        } else {
+            (
+                text(icon)
+                    .size(12)
+                    .wrapping(iced::widget::text::Wrapping::None)
+                    .into(),
+                RefreshIcon::None,
+            )
+        };
+        let size = sk_iced::design::size::SMALL_BUTTON;
+        Tooltip::new(
+            ui.appearance,
+            ui.button("")
+                .content(content)
+                .layout(ButtonLayout {
+                    height: size,
+                    width: iced::Length::Fixed(size),
+                    padding: [0, 6].into(),
+                    center_x: Some(Fill),
+                })
+                .with_refresh(refresh)
+                .enabled(enabled)
+                .on_press(navigate(action))
+                .build(),
+            label,
+        )
+        .build()
+    };
     column![
         row![
-            super::path_input::field(ui, &studio.saved_folder, |value| {
-                Message::Action(Action::SavedFolder(value))
-            }),
-            action_button(ui, "Browse…", Action::Folder(Folder::Saved), true),
+            nav_button(
+                "←",
+                "Back",
+                SavedNavigation::Back,
+                !studio.saved_back.is_empty()
+            ),
+            nav_button(
+                "→",
+                "Forward",
+                SavedNavigation::Forward,
+                !studio.saved_forward.is_empty()
+            ),
+            nav_button(
+                "↑",
+                "Up",
+                SavedNavigation::Up,
+                studio.saved_folder.parent().is_some()
+            ),
+            nav_button("↻", "Refresh", SavedNavigation::Refresh, true),
+            super::path_input::field(
+                ui,
+                &studio.saved_folder_draft,
+                |value| { Message::Action(Action::SavedFolder(value)) },
+                Some(navigate(SavedNavigation::Submit))
+            ),
         ]
         .spacing(6)
         .align_y(iced::Alignment::Center),
@@ -883,6 +987,53 @@ fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Ele
     .into()
 }
 
+fn saved_directory<'a>(
+    ui: UiContext,
+    studio: &Studio,
+    path: &'a std::path::Path,
+    height: f32,
+) -> Element<'a, Message> {
+    let selected = studio.saved_selected_directory.as_deref() == Some(path);
+    let icon = svg(svg::Handle::from_memory(
+        include_bytes!("icons/folder_open.svg").as_slice(),
+    ))
+    .width(16)
+    .height(16)
+    .style(move |theme, _| svg::Style {
+        color: Some(color(ui.appearance.tokens(theme).text)),
+    });
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tile = container(
+        row![icon, list_text(name)]
+            .spacing(7)
+            .align_y(iced::Alignment::Center),
+    )
+    .padding([0, 6])
+    .width(Fill)
+    .center_y(height)
+    .clip(true)
+    .style(move |theme| {
+        let tokens = ui.appearance.tokens(theme);
+        if height > ROW_HEIGHT {
+            tokens.card(selected)
+        } else {
+            container::Style {
+                background: selected.then(|| color(tokens.accent).scale_alpha(0.24).into()),
+                ..Default::default()
+            }
+        }
+    });
+    iced::widget::mouse_area(tile)
+        .interaction(iced::mouse::Interaction::Pointer)
+        .on_press(Message::Action(Action::SelectSavedDirectory(
+            path.to_owned(),
+        )))
+        .on_double_click(Message::Action(Action::NavigateSaved(
+            SavedNavigation::Open(path.to_owned()),
+        )))
+        .into()
+}
+
 fn saved_pose_list<'a>(
     ui: UiContext,
     studio: &'a Studio,
@@ -894,7 +1045,7 @@ fn saved_pose_list<'a>(
         Some(false) => " ▴",
         None => "",
     };
-    let favorite_maximum = (layout.width - 140.).max(FAVORITE_MINIMUM);
+    let favorite_maximum = (layout.width - 228.).max(FAVORITE_MINIMUM);
     let favorite_width = layout.pose_favorite_width.min(favorite_maximum);
     let divider = ColumnResize::new(ui.appearance, favorite_width)
         .leading(true)
@@ -903,6 +1054,7 @@ fn saved_pose_list<'a>(
         .build();
     let header = row![
         container(list_text("Name")).width(Fill).padding([2, 4]),
+        container(list_text("Date")).width(88).padding([2, 4]),
         row![
             divider,
             ui.button(format!("Favorite{indicator}"))
@@ -924,37 +1076,62 @@ fn saved_pose_list<'a>(
         right: 22.,
         ..Default::default()
     });
-    let results: Element<'_, _> = if matches.is_empty() {
+    let directories = &studio.saved_directories;
+    let results: Element<'_, _> = if matches.is_empty() && directories.is_empty() {
         container(text("No matching saved poses.").size(13))
             .height(Fill)
             .padding(8)
             .into()
     } else {
-        let list = VirtualList::new(ui.appearance, matches.len(), 0, move |index| {
-            let pose = matches[index];
-            let cells = row![
-                container(list_text(pose.name.as_str()))
-                    .width(Fill)
-                    .padding([0, 4])
-                    .clip(true),
-                favorite_button(
+        let list = VirtualList::new(
+            ui.appearance,
+            directories.len() + matches.len(),
+            studio.saved_folder_revision,
+            move |index| {
+                if let Some(path) = directories.get(index) {
+                    return saved_directory(ui, studio, path, ROW_HEIGHT);
+                }
+                let pose = matches[index - directories.len()];
+                let cells = row![
+                    container(list_text(pose.name.as_str()))
+                        .width(Fill)
+                        .padding([0, 4])
+                        .clip(true),
+                    container(list_text(pose.modified.map_or_else(
+                        || "—".into(),
+                        |time| {
+                            chrono::DateTime::<chrono::Local>::from(time)
+                                .format("%Y-%m-%d")
+                                .to_string()
+                        },
+                    )))
+                    .width(88)
+                    .padding([0, 4]),
+                    favorite_button(
+                        ui,
+                        &layout.favorites,
+                        Favorite::Pose(pose.path.clone()),
+                        favorite_width
+                    ),
+                ]
+                .spacing(4)
+                .align_y(iced::Alignment::Center);
+                let row = striped_row(
                     ui,
-                    &layout.favorites,
-                    Favorite::Pose(pose.path.clone()),
-                    favorite_width
-                ),
-            ]
-            .spacing(4)
-            .align_y(iced::Alignment::Center);
-            striped_row(
-                ui,
-                cells,
-                index,
-                studio.selected_pose.as_ref() == Some(pose),
-                (studio.installed && !studio.paused && !studio.busy())
-                    .then_some(Message::Action(Action::SelectPose(pose.clone()))),
-            )
-        })
+                    cells,
+                    index,
+                    studio.pose_menu.selected.contains(&pose.path),
+                    Some(Message::PoseMenu(super::pose_menu::Message::Select(
+                        pose.path.clone(),
+                    ))),
+                );
+                iced::widget::mouse_area(row)
+                    .on_right_press(Message::PoseMenu(super::pose_menu::Message::Open(
+                        pose.path.clone(),
+                    )))
+                    .into()
+            },
+        )
         .row_height(ROW_HEIGHT)
         .build();
         list
@@ -971,7 +1148,8 @@ fn saved_pose_grid<'a>(
     layout: &'a Layout,
     matches: Vec<&'a super::desktop::SavedPose>,
 ) -> Element<'a, Message> {
-    if matches.is_empty() {
+    let directories = &studio.saved_directories;
+    if matches.is_empty() && directories.is_empty() {
         return container(text("No matching saved poses.").size(13))
             .height(Fill)
             .padding(8)
@@ -979,32 +1157,34 @@ fn saved_pose_grid<'a>(
     }
     let columns = ((layout.width - 72.) / 164.).floor().clamp(1., 6.) as usize;
     let tile_row_height = 146.;
-    let enabled = studio.installed && !studio.paused && !studio.busy();
     let grid = VirtualList::new(
         ui.appearance,
-        matches.len().div_ceil(columns),
-        0,
+        (directories.len() + matches.len()).div_ceil(columns),
+        studio.saved_folder_revision,
         move |index| {
             let mut tiles = Row::new().spacing(8).width(Fill).height(tile_row_height);
             for cell in 0..columns {
-                let tile: Element<'_, _> = if let Some(&pose) = matches.get(index * columns + cell)
-                {
-                    let selected = studio.selected_pose.as_ref() == Some(pose);
-                    let thumbnail: Element<'_, _> = if let Some(path) = &pose.thumbnail {
-                        iced::widget::image(iced::widget::image::Handle::from_path(path))
-                            .width(Fill)
-                            .height(Fill)
-                            .content_fit(iced::ContentFit::Contain)
+                let index = index * columns + cell;
+                let tile: Element<'_, _> = if let Some(path) = directories.get(index) {
+                    saved_directory(ui, studio, path, 138.)
+                } else if let Some(&pose) = matches.get(index - directories.len()) {
+                    let selected = studio.pose_menu.selected.contains(&pose.path);
+                    let thumbnail: Element<'_, _> =
+                        if let Some(handle) = studio.pose_thumbnail(pose) {
+                            iced::widget::image(handle)
+                                .width(Fill)
+                                .height(Fill)
+                                .content_fit(iced::ContentFit::Contain)
+                                .into()
+                        } else {
+                            container(text("No thumbnail").size(12).style(move |theme| {
+                                iced::widget::text::Style {
+                                    color: Some(color(ui.appearance.tokens(theme).secondary)),
+                                }
+                            }))
+                            .center(Fill)
                             .into()
-                    } else {
-                        container(text("No thumbnail").size(12).style(move |theme| {
-                            iced::widget::text::Style {
-                                color: Some(color(ui.appearance.tokens(theme).secondary)),
-                            }
-                        }))
-                        .center(Fill)
-                        .into()
-                    };
+                        };
                     let content = column![
                         container(thumbnail).width(Fill).height(90).clip(true),
                         container(list_text(pose.name.as_str()))
@@ -1023,13 +1203,14 @@ fn saved_pose_grid<'a>(
                         .width(Fill)
                         .height(138)
                         .padding(6)
-                        .enabled(enabled)
                         .style(move |theme, status| {
                             ui.appearance.tokens(theme).toggle_button(selected)(theme, status)
                         })
-                        .on_press(Message::Action(Action::SelectPose(pose.clone())))
+                        .on_press(Message::PoseMenu(super::pose_menu::Message::Select(
+                            pose.path.clone(),
+                        )))
                         .build();
-                    iced::widget::stack![
+                    iced::widget::mouse_area(iced::widget::stack![
                         container(open).width(Fill).clip(true),
                         container(favorite_button(
                             ui,
@@ -1040,7 +1221,10 @@ fn saved_pose_grid<'a>(
                         .padding([12, 7])
                         .align_right(Fill)
                         .align_bottom(Fill),
-                    ]
+                    ])
+                    .on_right_press(Message::PoseMenu(super::pose_menu::Message::Open(
+                        pose.path.clone(),
+                    )))
                     .into()
                 } else {
                     iced::widget::space().into()
@@ -1354,13 +1538,26 @@ fn view_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
         .label_width(88)
         .build(),
     );
-    controls = controls.push(check(
-        ui,
-        "Hide party members",
-        studio.hide_party,
-        true,
-        Action::HideParty,
-    ));
+    controls = controls.push(
+        row![
+            check(
+                ui,
+                "Hide party members",
+                studio.hide_party,
+                true,
+                Action::HideParty
+            ),
+            check(
+                ui,
+                "Hide title menu",
+                studio.hide_title_menu,
+                enabled,
+                Action::HideTitleMenu
+            ),
+        ]
+        .spacing(8)
+        .wrap(),
+    );
     let tabs = row![
         material_tab(
             ui,

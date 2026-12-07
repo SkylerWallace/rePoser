@@ -5,11 +5,12 @@ use super::{
     desktop::{self, Desktop, Frame, SavedPose},
     layout::{Layout, LayoutMessage},
     pose_editor::PoseEditor,
+    pose_menu::{DialogState, Message as PoseAction, PoseMenu},
     valid_object,
 };
 use iced::{Element, Subscription, Task, window};
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     fs, io,
     path::PathBuf,
     time::{Duration, Instant},
@@ -77,9 +78,18 @@ impl std::fmt::Display for Outfit {
 
 #[derive(Debug, Clone, Copy)]
 pub enum Folder {
-    Saved,
     Pose,
     Screenshot,
+}
+
+#[derive(Debug, Clone)]
+pub enum SavedNavigation {
+    Open(PathBuf),
+    Submit,
+    Back,
+    Forward,
+    Up,
+    Refresh,
 }
 
 #[derive(Debug, Clone)]
@@ -102,12 +112,14 @@ pub enum Action {
     FieldOfView(i32),
     FieldOfViewText(String),
     HideParty(bool),
+    HideTitleMenu(bool),
     WorldPlacement(bool),
     Physics(bool),
     Wind(bool),
     SavedSearch(String),
     SavedFolder(String),
-    SelectPose(SavedPose),
+    NavigateSaved(SavedNavigation),
+    SelectSavedDirectory(PathBuf),
     SelectBone(usize),
     ExpandBone(usize),
     RotateBone(usize, usize, i32),
@@ -138,7 +150,7 @@ pub enum JobResult {
     },
     Meshes(usize, Result<String, String>),
     Folder(Folder, Option<PathBuf>),
-    Export(String, Result<String, String>),
+    Export(String, Option<PathBuf>, Result<String, String>),
 }
 
 enum Effect {
@@ -146,13 +158,21 @@ enum Effect {
     Scene(String),
     Outfit,
     CheckBridge,
-    Saved(PathBuf),
+    Saved(PathBuf, bool),
     EditorSample,
     EditorPreview(String),
     Save(PathBuf, bool),
-    PoseThumbnail(PathBuf),
-    Screenshot(Capture),
+    Screenshot(Capture, Option<PathBuf>),
     Close,
+}
+
+impl Effect {
+    fn thumbnail_target(&self) -> Option<&std::path::Path> {
+        match self {
+            Self::Saved(path, true) | Self::Screenshot(_, Some(path)) => Some(path),
+            _ => None,
+        }
+    }
 }
 
 struct Command {
@@ -166,9 +186,23 @@ struct Request {
     sent: Instant,
 }
 
+struct ThumbnailBatch {
+    pending: VecDeque<SavedPose>,
+    mesh: String,
+    total: usize,
+    saved: usize,
+    first_error: Option<String>,
+}
+
 pub struct Studio {
     bridge: Bridge,
     bridge_ready: bool,
+    title_menu_supported: bool,
+    pub hide_title_menu: bool,
+    title_menu_renewal: Instant,
+    pending_thumbnail: Option<(PathBuf, Option<Instant>)>,
+    thumbnail_batch: Option<ThumbnailBatch>,
+    updated_thumbnails: BTreeMap<PathBuf, iced::widget::image::Handle>,
     pub editor_supported: bool,
     lease: Option<Lease>,
     desktop: Desktop,
@@ -229,11 +263,17 @@ pub struct Studio {
     pub physics: bool,
     pub wind: bool,
     pub saved_folder: PathBuf,
-    legacy_pose_folders: Vec<PathBuf>,
+    pub saved_folder_draft: PathBuf,
+    pub saved_directories: Vec<PathBuf>,
+    pub saved_back: Vec<PathBuf>,
+    pub saved_forward: Vec<PathBuf>,
+    pub saved_folder_revision: u64,
+    pub saved_selected_directory: Option<PathBuf>,
     pub pose_folder: PathBuf,
     pub screenshot_folder: PathBuf,
     pub poses: Vec<SavedPose>,
     pub selected_pose: Option<SavedPose>,
+    pub pose_menu: PoseMenu,
     pub pose_editor: Option<PoseEditor>,
     editor_applied: bool,
     editor_sample_attempted: bool,
@@ -255,21 +295,21 @@ impl Studio {
     pub fn boot(desktop: Desktop, bridge: Bridge) -> (Self, Task<Message>) {
         let installed = bridge.installed();
         let folder = bridge.folder().to_owned();
-        let (output_folder, legacy_pose_folders) = match desktop::documents_folder() {
-            Ok(documents) => {
-                let output = documents.join(super::APP_NAME);
-                let legacy = vec![
-                    output.join("Saved Poses"),
-                    documents.join("Rebirth Character Pose Studio/Saved Poses"),
-                    folder,
-                ];
-                (output, legacy)
-            }
-            Err(_) => (folder, Vec::new()),
-        };
+        let output_folder = desktop::documents_folder()
+            .map(|documents| documents.join(super::APP_NAME))
+            .unwrap_or(folder);
+        let pose_folder = output_folder.join("Poses");
+        let screenshot_folder = output_folder.join("Screenshots");
+        let _ = fs::create_dir_all(&pose_folder);
         let mut studio = Self {
             bridge,
             bridge_ready: false,
+            title_menu_supported: false,
+            hide_title_menu: false,
+            title_menu_renewal: Instant::now(),
+            pending_thumbnail: None,
+            thumbnail_batch: None,
+            updated_thumbnails: BTreeMap::new(),
             editor_supported: false,
             lease: None,
             desktop,
@@ -329,12 +369,18 @@ impl Studio {
             world_placement: false,
             physics: true,
             wind: false,
-            saved_folder: output_folder.clone(),
-            legacy_pose_folders,
-            pose_folder: output_folder.clone(),
-            screenshot_folder: output_folder,
+            saved_folder: pose_folder.clone(),
+            saved_folder_draft: pose_folder.clone(),
+            saved_directories: Vec::new(),
+            saved_back: Vec::new(),
+            saved_forward: Vec::new(),
+            saved_folder_revision: 0,
+            saved_selected_directory: None,
+            pose_folder,
+            screenshot_folder,
             poses: Vec::new(),
             selected_pose: None,
+            pose_menu: PoseMenu::default(),
             pose_editor: None,
             editor_applied: false,
             editor_sample_attempted: false,
@@ -356,7 +402,7 @@ impl Studio {
             },
         };
         studio.stock_outfits();
-        studio.refresh_poses();
+        studio.refresh_saved_folder();
         let task = studio.discover();
         (studio, task)
     }
@@ -376,6 +422,8 @@ impl Studio {
     fn busy_with(&self, blocking: impl Fn(&Effect) -> bool) -> bool {
         self.preparing
             || self.exporting
+            || self.pending_thumbnail.is_some()
+            || self.thumbnail_batch.is_some()
             || self.closing.is_some()
             || self
                 .request
@@ -391,8 +439,233 @@ impl Studio {
             && (self.session.is_some() || (self.editor_applied && self.pose_editor.is_some()))
     }
 
+    pub fn pose_favorite_label(&self) -> &'static str {
+        if self
+            .pose_menu
+            .selected
+            .iter()
+            .all(|path| self.layout.pose_is_favorite(path))
+        {
+            "Remove favorite"
+        } else {
+            "Favorite"
+        }
+    }
+
+    fn load_saved_pose(&mut self, path: PathBuf, thumbnail: bool) {
+        if !self.paused
+            && self.installed
+            && !self.busy()
+            && self.check_mesh()
+            && let Some(pose) = self.poses.iter().find(|pose| pose.path == path).cloned()
+        {
+            self.queue_saved_pose(pose, self.mesh.trim().to_owned(), thumbnail);
+        }
+    }
+
+    fn queue_saved_pose(&mut self, pose: SavedPose, mesh: String, thumbnail: bool) {
+        self.auto_outfit = false;
+        self.active_character = self.character;
+        let path = pose.path.clone();
+        self.selected_pose = Some(pose);
+        self.enqueue("saved_pose", mesh, Effect::Saved(path, thumbnail));
+    }
+
+    fn pose_menu_action(&mut self, action: PoseAction) {
+        match action {
+            PoseAction::Pointer(point) => self.pose_menu.cursor = point,
+            PoseAction::Modifiers(modifiers) => self.pose_menu.modifiers = modifiers,
+            PoseAction::Close => {
+                self.pose_menu.popup = None;
+                self.pose_menu.dialog = None;
+            }
+            _ if !self.layout.browsing_poses() => {}
+            PoseAction::RenameInput(name) => {
+                if let Some(DialogState::Rename {
+                    name: draft, error, ..
+                }) = &mut self.pose_menu.dialog
+                {
+                    *draft = name;
+                    *error = None;
+                }
+            }
+            PoseAction::Confirm => self.confirm_pose_action(),
+            _ if self.pose_menu.dialog.is_some() => {}
+            PoseAction::Select(path) => {
+                self.saved_selected_directory = None;
+                let visible: Vec<_> = super::layout::visible_saved_poses(self, &self.layout)
+                    .into_iter()
+                    .map(|pose| pose.path.clone())
+                    .collect();
+                self.pose_menu.select(path.clone(), &visible);
+                if !self
+                    .pose_menu
+                    .modifiers
+                    .intersects(iced::keyboard::Modifiers::CTRL | iced::keyboard::Modifiers::SHIFT)
+                {
+                    self.load_saved_pose(path, false);
+                }
+            }
+            PoseAction::Open(path) => {
+                self.saved_selected_directory = None;
+                if !self.poses.iter().any(|pose| pose.path == path) {
+                    return;
+                }
+                if !self.pose_menu.selected.contains(&path) {
+                    self.pose_menu.selected.clear();
+                    self.pose_menu.selected.insert(path.clone());
+                    self.pose_menu.anchor = Some(path);
+                }
+                self.pose_menu.popup = Some(self.pose_menu.cursor);
+            }
+            PoseAction::Rename
+            | PoseAction::Delete(_)
+            | PoseAction::Favorite
+            | PoseAction::Capture => {
+                self.pose_menu.popup = None;
+                if self.busy() {
+                    return;
+                }
+                let visible = super::layout::visible_saved_poses(self, &self.layout);
+                let paths: Vec<_> = visible
+                    .into_iter()
+                    .filter(|pose| self.pose_menu.selected.contains(&pose.path))
+                    .map(|pose| pose.path.clone())
+                    .collect();
+                match (action, paths.as_slice()) {
+                    (PoseAction::Rename, [pose]) => {
+                        let name = pose
+                            .file_stem()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        self.pose_menu.dialog = Some(DialogState::Rename {
+                            pose: pose.clone(),
+                            name,
+                            error: None,
+                        });
+                    }
+                    (PoseAction::Delete(permanent), [_, ..]) => {
+                        self.pose_menu.dialog = Some(DialogState::Delete {
+                            poses: paths,
+                            permanent,
+                        });
+                    }
+                    (PoseAction::Favorite, [_, ..]) => {
+                        let result = if paths.iter().all(|path| self.layout.pose_is_favorite(path))
+                        {
+                            self.layout.edit_pose_favorites(&paths, &[])
+                        } else {
+                            self.layout.edit_pose_favorites(&[], &paths)
+                        };
+                        if let Err(error) = result {
+                            self.notice = format!("Could not save favorites. {error}");
+                        }
+                    }
+                    (PoseAction::Capture, [path]) if self.installed && !self.paused => {
+                        if self.active
+                            && self
+                                .selected_pose
+                                .as_ref()
+                                .is_some_and(|pose| pose.path == *path)
+                        {
+                            self.capture_thumbnail(path.clone());
+                        } else {
+                            self.load_saved_pose(path.clone(), true);
+                        }
+                    }
+                    (PoseAction::Capture, [_, _, ..])
+                        if self.installed && !self.paused && self.check_mesh() =>
+                    {
+                        let pending = super::layout::visible_saved_poses(self, &self.layout)
+                            .into_iter()
+                            .filter(|pose| self.pose_menu.selected.contains(&pose.path))
+                            .cloned()
+                            .collect();
+                        self.playing = false;
+                        self.finish_seek();
+                        self.thumbnail_batch = Some(ThumbnailBatch {
+                            pending,
+                            mesh: self.mesh.trim().to_owned(),
+                            total: paths.len(),
+                            saved: 0,
+                            first_error: None,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn confirm_pose_action(&mut self) {
+        let Some(dialog) = self.pose_menu.dialog.take() else {
+            return;
+        };
+        match dialog {
+            DialogState::Rename { pose, name, .. } => match desktop::rename_pose(&pose, &name) {
+                Ok(target) => {
+                    if target != pose
+                        && self.layout.pose_is_favorite(&pose)
+                        && let Err(error) = self.layout.edit_pose_favorites(
+                            std::slice::from_ref(&pose),
+                            std::slice::from_ref(&target),
+                        )
+                    {
+                        self.notice =
+                            format!("Renamed the pose. Could not update favorites. {error}");
+                    } else {
+                        self.notice = format!("Renamed to {}", target.display());
+                    }
+                    if let Some(selected) = &mut self.selected_pose
+                        && selected.path == pose
+                    {
+                        selected.path = target.clone();
+                    }
+                    self.pose_menu.selected.remove(&pose);
+                    self.pose_menu.selected.insert(target.clone());
+                    self.pose_menu.anchor = Some(target);
+                    self.refresh_poses();
+                }
+                Err(error) => {
+                    self.pose_menu.dialog = Some(DialogState::Rename {
+                        pose,
+                        name,
+                        error: Some(error.to_string()),
+                    });
+                }
+            },
+            DialogState::Delete { poses, permanent } => {
+                let result = desktop::delete_poses(&poses, permanent);
+                let removed: Vec<_> = poses
+                    .iter()
+                    .filter(|path| !path.exists())
+                    .filter(|path| self.layout.pose_is_favorite(path))
+                    .cloned()
+                    .collect();
+                let favorites = if removed.is_empty() {
+                    Ok(())
+                } else {
+                    self.layout.edit_pose_favorites(&removed, &[])
+                };
+                self.refresh_poses();
+                self.notice = match (result, favorites) {
+                    (Err(error), _) => format!("Could not delete all selected poses. {error}"),
+                    (Ok(()), Err(error)) => {
+                        format!("Deleted selected poses. Could not update favorites. {error}")
+                    }
+                    (Ok(()), Ok(())) if permanent => {
+                        format!("Permanently deleted {} poses.", poses.len())
+                    }
+                    (Ok(()), Ok(())) => format!("Moved {} poses to the Recycle Bin.", poses.len()),
+                };
+            }
+        }
+    }
+
     pub fn can_edit_pose(&self) -> bool {
         self.editor_supported
+            && self.thumbnail_batch.is_none()
             && self.active
             && !self.paused
             && !self.preparing
@@ -413,6 +686,12 @@ impl Studio {
         if self.closing.is_some() {
             return Some("Restoring Rebirth…");
         }
+        if self.thumbnail_batch.is_some() {
+            return Some("Capturing selected pose thumbnails…");
+        }
+        if self.pending_thumbnail.is_some() {
+            return Some("Waiting for the pose and camera to settle…");
+        }
         if self.exporting {
             return Some("Exporting screenshot…");
         }
@@ -428,11 +707,11 @@ impl Studio {
                 Effect::CheckBridge => Some("Connecting to Rebirth…"),
                 Effect::Scene(_) => Some("Loading cutscene and animations…"),
                 Effect::Outfit => Some("Loading character model…"),
-                Effect::Saved(_) => Some("Loading saved pose…"),
+                Effect::Saved(..) => Some("Loading saved pose…"),
                 Effect::EditorSample => Some("Reading preview bones…"),
                 Effect::Save(..) => Some("Saving pose…"),
-                Effect::PoseThumbnail(_) => Some("Capturing pose thumbnail…"),
-                Effect::Screenshot(_) => Some("Capturing screenshot…"),
+                Effect::Screenshot(_, Some(_)) => Some("Capturing pose thumbnail…"),
+                Effect::Screenshot(..) => Some("Capturing screenshot…"),
                 Effect::Close => Some("Restoring Rebirth…"),
                 Effect::None if command.action == "model" => Some("Loading character model…"),
                 Effect::None if command.action == "play" => Some("Preparing cutscene playback…"),
@@ -461,6 +740,8 @@ impl Studio {
         ];
         if self.request.is_some()
             || !self.queue.is_empty()
+            || self.thumbnail_batch.is_some()
+            || self.pending_thumbnail.is_some()
             || self.seek_pending
             || self.scrub_at.is_some()
             || self.closing.is_some()
@@ -483,6 +764,9 @@ impl Studio {
             subscriptions.push(iced::event::listen_with(super::camera_keys::event));
             subscriptions
                 .push(iced::time::every(Duration::from_millis(16)).map(|_| Message::CameraTick));
+        }
+        if self.layout.browsing_poses() {
+            subscriptions.push(iced::event::listen_with(super::pose_menu::event));
         }
         Subscription::batch(subscriptions)
     }
@@ -507,6 +791,11 @@ impl Studio {
                 }
                 if let Err(error) = self.layout.update(message) {
                     self.notice = format!("Could not save favorites. {error}");
+                }
+                if !self.layout.browsing_poses() {
+                    self.pose_menu.popup = None;
+                    self.pose_menu.dialog = None;
+                    self.pose_menu.modifiers = iced::keyboard::Modifiers::empty();
                 }
             }
             Message::Mesh(value) => self.mesh = value,
@@ -536,6 +825,7 @@ impl Studio {
                 self.close_preview();
             }
             Message::Action(action) => return self.action(action),
+            Message::PoseMenu(action) => self.pose_menu_action(action),
             Message::Job(job) => self.finish_job(job),
             Message::Tick => return self.tick(),
             Message::CameraInput(input) => self.camera_input(input),
@@ -641,6 +931,15 @@ impl Studio {
                     self.control("hide_party", on_off(value));
                 }
             }
+            Action::HideTitleMenu(value) if self.active && !self.busy() => {
+                if self.title_menu_supported {
+                    self.hide_title_menu = value;
+                    self.title_menu_renewal = Instant::now() + Duration::from_secs(5);
+                    self.control("title_menu", if value { "hide" } else { "show" });
+                } else {
+                    self.notice = "Restart Rebirth to load the updated title-menu controls.".into();
+                }
+            }
             Action::WorldPlacement(world) => {
                 self.world_placement = world;
                 if self.active {
@@ -681,19 +980,25 @@ impl Studio {
                     self.control("wind", on_off(value));
                 }
             }
-            Action::SavedSearch(value) => self.saved_search = value,
-            Action::SavedFolder(value) => self.set_saved_folder(PathBuf::from(value)),
-            Action::SelectPose(pose)
-                if !self.paused && self.installed && !self.busy() && self.check_mesh() =>
-            {
-                self.auto_outfit = false;
-                self.active_character = self.character;
-                self.selected_pose = Some(pose.clone());
-                self.enqueue(
-                    "saved_pose",
-                    self.mesh.trim().to_owned(),
-                    Effect::Saved(pose.path),
-                );
+            Action::SavedSearch(value) => {
+                self.saved_search = value;
+                let visible: std::collections::BTreeSet<_> =
+                    super::layout::visible_saved_poses(self, &self.layout)
+                        .into_iter()
+                        .map(|pose| pose.path.clone())
+                        .collect();
+                self.pose_menu
+                    .selected
+                    .retain(|path| visible.contains(path));
+            }
+            Action::SavedFolder(value) => self.saved_folder_draft = PathBuf::from(value),
+            Action::NavigateSaved(nav) if self.pose_menu.dialog.is_none() => {
+                self.navigate_saved(nav)
+            }
+            Action::SelectSavedDirectory(path) => {
+                self.pose_menu.selected.clear();
+                self.pose_menu.anchor = None;
+                self.saved_selected_directory = Some(path);
             }
             Action::PoseName(value) => self.pose_name = value,
             Action::CapturePoseThumbnail(enabled) => self.capture_pose_thumbnail = enabled,
@@ -763,7 +1068,6 @@ impl Studio {
             Action::Folder(folder) => {
                 self.folder_jobs += 1;
                 let initial = match folder {
-                    Folder::Saved => &self.saved_folder,
                     Folder::Pose => &self.pose_folder,
                     Folder::Screenshot => &self.screenshot_folder,
                 }
@@ -952,6 +1256,9 @@ impl Studio {
     }
 
     fn close_preview(&mut self) {
+        self.pending_thumbnail = None;
+        self.hide_title_menu = false;
+        self.thumbnail_batch = None;
         self.auto_outfit = false;
         self.queue.clear();
         self.scrub_at = None;
@@ -1021,13 +1328,6 @@ impl Studio {
         } else {
             Vec::new()
         };
-        if !self.legacy_pose_folders.is_empty() {
-            for folder in &self.legacy_pose_folders {
-                self.poses.extend(desktop::saved_poses(folder, character));
-            }
-            self.poses
-                .sort_by_cached_key(|pose| pose.name.to_lowercase());
-        }
         if let Some(selected) = &self.selected_pose {
             self.selected_pose = self
                 .poses
@@ -1035,40 +1335,184 @@ impl Studio {
                 .find(|pose| pose.path == selected.path)
                 .cloned();
         }
+        self.pose_menu
+            .selected
+            .retain(|path| self.poses.iter().any(|pose| pose.path == *path));
+        self.updated_thumbnails
+            .retain(|path, _| self.poses.iter().any(|pose| pose.path == *path));
     }
 
     fn finish_pose_save(&mut self, target: PathBuf, thumbnail: bool) {
         self.notice = format!("Saved {}", target.display());
         self.refresh_poses();
         if thumbnail && self.closing.is_none() {
-            let aspect = self
-                .geometry
-                .as_deref()
-                .and_then(|geometry| {
-                    let mut fields = geometry.split(',');
-                    let width = fields.next()?.parse::<f32>().ok()?;
-                    let height = fields.next()?.parse::<f32>().ok()?;
-                    (width > 0. && height > 0.).then_some(width / height)
-                })
-                .filter(|aspect| aspect.is_finite())
-                .unwrap_or(16. / 9.)
-                .clamp(0.25, 4.);
-            let width = (320. * aspect.min(1.)).round() as u32;
-            let height = (320. / aspect.max(1.)).round() as u32;
-            self.enqueue(
-                "pose_thumbnail",
-                format!("{width},{height}"),
-                Effect::PoseThumbnail(target),
-            );
+            self.capture_thumbnail(target);
         }
     }
 
-    fn set_saved_folder(&mut self, path: PathBuf) {
-        if path.is_absolute() && path.is_dir() {
-            self.legacy_pose_folders.clear();
+    fn capture_thumbnail(&mut self, target: PathBuf) {
+        self.playing = false;
+        self.finish_seek();
+        self.pending_thumbnail = Some((target, None));
+    }
+
+    fn capture_settled_thumbnail(&mut self) {
+        let Some((_, started)) = &mut self.pending_thumbnail else {
+            return;
+        };
+        if started.get_or_insert_with(Instant::now).elapsed() < Duration::from_millis(900) {
+            return;
         }
-        self.saved_folder = path;
+        let (target, _) = self.pending_thumbnail.take().unwrap();
+        let geometry = self
+            .frame
+            .as_ref()
+            .and_then(Frame::geometry)
+            .or_else(|| self.geometry.clone());
+        let size = geometry.as_deref().and_then(|geometry| {
+            let mut fields = geometry.split(',');
+            let width = fields.next()?.parse::<u32>().ok()?;
+            let height = fields.next()?.parse::<u32>().ok()?;
+            ((8..=16384).contains(&width) && (8..=16384).contains(&height))
+                .then_some((width, height))
+        });
+        let Some((width, height)) = size else {
+            self.finish_thumbnail(&target, Err("Rebirth viewport size is unavailable.".into()));
+            return;
+        };
+        let capture = Capture {
+            transparent: true,
+            ..Capture::default()
+        };
+        self.enqueue(
+            "screenshot",
+            format!("1 {width},{height}"),
+            Effect::Screenshot(capture, Some(target)),
+        );
+    }
+
+    fn finish_thumbnail(&mut self, target: &std::path::Path, result: Result<(), String>) {
+        match result {
+            Ok(()) => {
+                // A new handle makes the renderer reload an overwritten PNG.
+                if let Ok(bytes) = fs::read(desktop::pose_thumbnail_path(target)) {
+                    self.updated_thumbnails.insert(
+                        target.to_owned(),
+                        iced::widget::image::Handle::from_bytes(bytes),
+                    );
+                }
+                self.refresh_poses();
+                if let Some(batch) = &mut self.thumbnail_batch {
+                    batch.saved += 1;
+                }
+                self.notice = format!("Saved thumbnail for {}.", target.display());
+            }
+            Err(error) => {
+                self.notice = format!(
+                    "Could not capture a thumbnail for {}. {error}",
+                    target.display()
+                );
+                if let Some(batch) = &mut self.thumbnail_batch {
+                    batch.first_error.get_or_insert_with(|| self.notice.clone());
+                }
+            }
+        }
+    }
+
+    pub fn pose_thumbnail(&self, pose: &SavedPose) -> Option<iced::widget::image::Handle> {
+        let path = pose.thumbnail.as_ref()?;
+        Some(
+            self.updated_thumbnails
+                .get(&pose.path)
+                .cloned()
+                .unwrap_or_else(|| iced::widget::image::Handle::from_path(path)),
+        )
+    }
+
+    fn advance_thumbnail_batch(&mut self) {
+        let Some(batch) = &mut self.thumbnail_batch else {
+            return;
+        };
+        if let Some(pose) = batch.pending.pop_front() {
+            let mesh = batch.mesh.clone();
+            self.queue_saved_pose(pose, mesh, true);
+        } else {
+            let batch = self.thumbnail_batch.take().unwrap();
+            self.notice = format!(
+                "Captured {} of {} pose thumbnails.",
+                batch.saved, batch.total
+            );
+            if let Some(error) = batch.first_error {
+                self.notice.push(' ');
+                self.notice.push_str(&error);
+            }
+        }
+    }
+
+    fn refresh_saved_folder(&mut self) {
+        self.saved_directories = fs::read_dir(&self.saved_folder)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        self.saved_directories.sort_by_cached_key(|path| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase()
+        });
         self.refresh_poses();
+    }
+
+    fn navigate_saved(&mut self, nav: SavedNavigation) {
+        self.pose_menu.popup = None;
+        let target = match &nav {
+            SavedNavigation::Open(path) => Some(path.clone()),
+            SavedNavigation::Submit => Some(PathBuf::from(
+                self.saved_folder_draft
+                    .to_string_lossy()
+                    .trim()
+                    .trim_matches('"'),
+            )),
+            SavedNavigation::Back => self.saved_back.last().cloned(),
+            SavedNavigation::Forward => self.saved_forward.last().cloned(),
+            SavedNavigation::Up => self.saved_folder.parent().map(std::path::Path::to_path_buf),
+            SavedNavigation::Refresh => {
+                self.refresh_saved_folder();
+                return;
+            }
+        };
+        let Some(target) = target else { return };
+        if !target.is_absolute() || !target.is_dir() {
+            self.notice = format!("Could not open folder {}.", target.display());
+            return;
+        }
+        if target != self.saved_folder {
+            let previous = std::mem::replace(&mut self.saved_folder, target);
+            match nav {
+                SavedNavigation::Back => {
+                    self.saved_back.pop();
+                    self.saved_forward.push(previous);
+                }
+                SavedNavigation::Forward => {
+                    self.saved_forward.pop();
+                    self.saved_back.push(previous);
+                }
+                _ => {
+                    self.saved_back.push(previous);
+                    self.saved_forward.clear();
+                }
+            }
+            self.saved_folder_revision = self.saved_folder_revision.wrapping_add(1);
+            self.saved_search.clear();
+            self.pose_menu.selected.clear();
+            self.pose_menu.anchor = None;
+            self.saved_selected_directory = None;
+        }
+        self.saved_folder_draft = self.saved_folder.clone();
+        self.refresh_saved_folder();
     }
 
     fn finish_job(&mut self, job: JobResult) {
@@ -1107,15 +1551,18 @@ impl Studio {
             }
             JobResult::Meshes(index, Err(error)) if index == self.character => self.notice = error,
             JobResult::Folder(folder, Some(path)) => match folder {
-                Folder::Saved => self.set_saved_folder(path),
                 Folder::Pose => self.pose_folder = path,
                 Folder::Screenshot => self.screenshot_folder = path,
             },
-            JobResult::Export(id, result) => {
+            JobResult::Export(id, pose, result) => {
                 self.exporting = false;
-                self.notice = result
-                    .map(|path| format!("Saved {path}"))
-                    .unwrap_or_else(|error| error);
+                if let Some(pose) = pose {
+                    self.finish_thumbnail(&pose, result.map(|_| ()));
+                } else {
+                    self.notice = result
+                        .map(|path| format!("Saved {path}"))
+                        .unwrap_or_else(|error| error);
+                }
                 self.enqueue("screenshot_done", id, Effect::None);
             }
             _ => {}
@@ -1233,7 +1680,7 @@ impl Studio {
         self.enqueue(
             "screenshot",
             format!("{flags} {viewport}"),
-            Effect::Screenshot(capture),
+            Effect::Screenshot(capture, None),
         );
         Ok(())
     }
@@ -1328,6 +1775,10 @@ impl Studio {
             self.enqueue("editor_sample", String::new(), Effect::EditorSample);
         }
         if self.queue.is_empty() && self.active {
+            if self.hide_title_menu && Instant::now() >= self.title_menu_renewal {
+                self.title_menu_renewal = Instant::now() + Duration::from_secs(5);
+                self.control("title_menu", "hide");
+            }
             if let Some(geometry) = &self.geometry {
                 let mode = if self.portrait { "portrait" } else { "full" };
                 let framing = format!("{mode} {} {geometry}", IDS[self.active_character]);
@@ -1341,6 +1792,13 @@ impl Studio {
                 && self.last_status.elapsed() >= Duration::from_millis(220)
             {
                 self.control("status", "");
+            }
+        }
+        if self.queue.is_empty() && self.closing.is_none() {
+            if self.pending_thumbnail.is_some() {
+                self.capture_settled_thumbnail();
+            } else {
+                self.advance_thumbnail_batch();
             }
         }
         if let Some(mut command) = self.queue.pop_front() {
@@ -1358,6 +1816,9 @@ impl Studio {
                 match Lease::start(self.bridge.folder()) {
                     Ok(lease) => self.lease = Some(lease),
                     Err(error) => {
+                        if self.thumbnail_batch.take().is_some() {
+                            self.queue.clear();
+                        }
                         self.notice =
                             format!("Could not start the rePoser cleanup watchdog. {error}");
                         if let Some(id) = self.closing.take() {
@@ -1371,7 +1832,7 @@ impl Studio {
             let wire = format!("{} {}", command.action, command.args)
                 .trim_end()
                 .to_owned();
-            if let Effect::Screenshot(capture) = &mut command.effect {
+            if let Effect::Screenshot(capture, _) = &mut command.effect {
                 capture.started = desktop::now_ms();
             }
             match self
@@ -1381,7 +1842,7 @@ impl Studio {
                         fs::write(folder.join(format!("studio-scene-{id}.tsv")), manifest)?;
                         Ok(format!(" {id}"))
                     }
-                    Effect::Saved(path) => {
+                    Effect::Saved(path, _) => {
                         desktop::stage_pose(path, &folder.join(format!("studio-pose-{id}.tsv")))?;
                         Ok(format!(" {id}"))
                     }
@@ -1391,15 +1852,14 @@ impl Studio {
                     }
                     Effect::EditorSample => Ok(format!(" {id}")),
                     Effect::Save(..) => Ok(format!(" studio-{id}")),
-                    Effect::PoseThumbnail(_) => Ok(format!(" {id}")),
-                    Effect::Screenshot(_) => Ok(format!(" {id}")),
+                    Effect::Screenshot(..) => Ok(format!(" {id}")),
                     _ => Ok(String::new()),
                 }) {
                 Ok(id) => {
                     self.blocked_since = None;
                     if matches!(
                         command.effect,
-                        Effect::Scene(_) | Effect::Saved(_) | Effect::Outfit
+                        Effect::Scene(_) | Effect::Saved(..) | Effect::Outfit
                     ) {
                         self.preview_may_exist = true;
                         self.notice = "Loading preview in Rebirth…".into();
@@ -1422,14 +1882,19 @@ impl Studio {
                 }
                 Err(error) => {
                     self.blocked_since = None;
-                    self.notice = if let Effect::PoseThumbnail(target) = command.effect {
-                        format!(
-                            "Saved {}. Could not request a thumbnail. {error}",
-                            target.display()
-                        )
+                    if let Some(target) = command.effect.thumbnail_target() {
+                        self.finish_thumbnail(
+                            target,
+                            Err(format!("Could not send the command to Rebirth. {error}")),
+                        );
                     } else {
-                        format!("Could not send the command to Rebirth. {error}")
-                    };
+                        if matches!(command.effect, Effect::CheckBridge)
+                            && self.thumbnail_batch.take().is_some()
+                        {
+                            self.queue.clear();
+                        }
+                        self.notice = format!("Could not send the command to Rebirth. {error}");
+                    }
                     if let Some(id) = self.closing.take() {
                         return window::close(id);
                     }
@@ -1447,7 +1912,9 @@ impl Studio {
                 self.notice = error;
                 self.playing = false;
                 match command.effect {
+                    Effect::None if command.action == "title_menu" => self.hide_title_menu = false,
                     Effect::CheckBridge => {
+                        self.thumbnail_batch = None;
                         self.queue.clear();
                         if self.notice.contains("Select a character") {
                             self.notice =
@@ -1473,21 +1940,18 @@ impl Studio {
                             self.notice = "Waiting for Rebirth to finish loading…".into();
                         }
                     }
-                    Effect::Scene(_) | Effect::Saved(_) | Effect::EditorPreview(_) => {
+                    Effect::Saved(target, true) => {
+                        self.reset_preview();
+                        self.finish_thumbnail(&target, Err(self.notice.clone()));
+                    }
+                    Effect::Scene(_) | Effect::Saved(..) | Effect::EditorPreview(_) => {
                         self.reset_preview()
                     }
-                    Effect::Screenshot(_) => self.control("screenshot_done", id),
-                    Effect::PoseThumbnail(target) => {
-                        let _ = fs::remove_file(
-                            self.bridge
-                                .folder()
-                                .join(format!("studio-thumbnail-{id}.png")),
-                        );
-                        self.notice = format!(
-                            "Saved {}. Thumbnail capture failed. {}",
-                            target.display(),
-                            self.notice
-                        );
+                    Effect::Screenshot(_, pose) => {
+                        self.control("screenshot_done", id);
+                        if let Some(pose) = pose {
+                            self.finish_thumbnail(&pose, Err(self.notice.clone()));
+                        }
                     }
                     Effect::Close => {
                         self.reset_preview();
@@ -1504,7 +1968,9 @@ impl Studio {
             Effect::CheckBridge => {
                 self.bridge_ready = detail.lines().any(|line| line == "lighting_presets_v2");
                 self.editor_supported = detail.lines().any(|line| line == "pose_editor_v2");
+                self.title_menu_supported = detail.lines().any(|line| line == "title_menu_v1");
                 if !self.bridge_ready {
+                    self.thumbnail_batch = None;
                     self.queue.clear();
                     self.notice = "Restart Rebirth to load the updated rePoser bridge.".into();
                     if let Some(id) = self.closing.take() {
@@ -1512,8 +1978,11 @@ impl Studio {
                     }
                 }
             }
-            Effect::Scene(_) | Effect::Saved(_) | Effect::Outfit => {
+            Effect::Scene(_) | Effect::Saved(..) | Effect::Outfit => {
                 self.clear_pose_editor();
+                if command.action != "saved_pose" {
+                    self.selected_pose = None;
+                }
                 self.active = true;
                 self.in_shot = true;
                 self.is_scene = command.action == "scene";
@@ -1567,6 +2036,9 @@ impl Studio {
                 self.control("lighting", LIGHTING_KEYS[self.lighting]);
                 self.control("physics", on_off(self.physics));
                 self.control("wind", on_off(self.wind));
+                if let Effect::Saved(path, true) = command.effect {
+                    self.capture_thumbnail(path);
+                }
             }
             Effect::Save(target, thumbnail) => {
                 if let Some(time) = detail.lines().nth(1) {
@@ -1576,24 +2048,6 @@ impl Studio {
                 match desktop::export_pose(&source, &target) {
                     Ok(()) => self.finish_pose_save(target, thumbnail),
                     Err(error) => self.notice = format!("Could not save pose. {error}"),
-                }
-            }
-            Effect::PoseThumbnail(target) => {
-                let source = self
-                    .bridge
-                    .folder()
-                    .join(format!("studio-thumbnail-{id}.png"));
-                match crate::capture::save_pose_thumbnail(&source, &target) {
-                    Ok(()) => {
-                        self.refresh_poses();
-                        self.notice = format!("Saved {} with thumbnail.", target.display());
-                    }
-                    Err(error) => {
-                        self.notice = format!(
-                            "Saved {}. Could not save the thumbnail. {error}",
-                            target.display()
-                        );
-                    }
                 }
             }
             Effect::EditorSample => {
@@ -1648,15 +2102,16 @@ impl Studio {
                 self.control("tracking", TRACKING_KEYS[self.tracking]);
                 self.update_frame();
             }
-            Effect::Screenshot(capture) => {
+            Effect::Screenshot(capture, pose) => {
                 self.read_time(&detail);
                 self.exporting = true;
                 self.notice = "Waiting for Rebirth to finish the screenshot…".into();
                 let desktop = self.desktop.clone();
+                let scripts = self.bridge.folder().to_owned();
                 return desktop::worker(
                     move || {
-                        let result = desktop.export(&id, &capture);
-                        JobResult::Export(id, result)
+                        let result = desktop.export(&scripts, &id, &capture, pose.as_deref());
+                        JobResult::Export(id, pose, result)
                     },
                     Message::Job,
                 );
@@ -1812,7 +2267,9 @@ impl Studio {
     }
 
     fn reset_preview(&mut self) {
+        self.hide_title_menu = false;
         self.clear_pose_editor();
+        self.selected_pose = None;
         self.camera_keys_held = 0;
         self.keyboard_camera = false;
         self.model_axes = [0; 6];
@@ -1937,6 +2394,58 @@ fn output_size(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thumbnail_batch_advances_to_the_next_pose_after_a_load_failure() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut studio, _) = Studio::boot(
+            Desktop {
+                game: folder.path().into(),
+                timing_cache: folder.path().into(),
+            },
+            Bridge::new(folder.path().into()),
+        );
+        let pose = |name: &str| SavedPose {
+            name: name.into(),
+            path: folder.path().join(format!("{name}.tsv")),
+            thumbnail: None,
+            modified: None,
+        };
+        let first = pose("first");
+        let second = pose("second");
+        studio.thumbnail_batch = Some(ThumbnailBatch {
+            pending: [first.clone(), second.clone()].into(),
+            mesh: "/Game/Test.Test".into(),
+            total: 2,
+            saved: 0,
+            first_error: None,
+        });
+        studio.advance_thumbnail_batch();
+        let command = studio.queue.pop_front().unwrap();
+        assert!(matches!(&command.effect, Effect::Saved(path, true) if path == &first.path));
+        let _ = studio.receive(
+            Request {
+                id: "1".into(),
+                command,
+                sent: Instant::now(),
+            },
+            Err("Pose does not match the selected outfit".into()),
+        );
+        studio.advance_thumbnail_batch();
+        assert!(
+            matches!(&studio.queue.pop_front().unwrap().effect, Effect::Saved(path, true) if path == &second.path)
+        );
+        studio.finish_thumbnail(&second.path, Ok(()));
+        studio.advance_thumbnail_batch();
+        assert!(studio.thumbnail_batch.is_none());
+        assert!(studio.notice.contains("Captured 1 of 2 pose thumbnails."));
+        assert!(
+            studio
+                .notice
+                .contains("Pose does not match the selected outfit")
+        );
+    }
+
     #[test]
     fn capture_sizes_validate_scale_and_aspect_ratio() {
         assert_eq!(

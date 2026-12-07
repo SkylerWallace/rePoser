@@ -10,6 +10,7 @@ mod installation;
 mod layout;
 mod path_input;
 mod pose_editor;
+mod pose_menu;
 mod scene_timing;
 mod setup;
 mod standalone;
@@ -133,6 +134,7 @@ enum Message {
     Layout(LayoutMessage),
     Mesh(String),
     Action(Action),
+    PoseMenu(pose_menu::Message),
     Job(JobResult),
     Seek(u32),
     SeekDone,

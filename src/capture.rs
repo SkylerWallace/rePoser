@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant, UNIX_EPOCH},
 };
 
+#[derive(Default)]
 pub struct Capture {
     pub started: u128,
     pub name: String,
@@ -24,27 +25,14 @@ pub struct Capture {
     pub max: bool,
 }
 
-pub fn save_pose_thumbnail(source: &Path, pose: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let result = (|| {
-        let image = ImageReader::open(source)?.decode()?.into_rgb8();
-        let target = desktop::pose_thumbnail_path(pose);
-        let folder = target
-            .parent()
-            .ok_or_else(|| io::Error::other("Missing pose folder"))?;
-        let mut output = tempfile::NamedTempFile::new_in(folder)?;
-        image.write_to(&mut output, image::ImageFormat::Png)?;
-        output.persist(&target)?;
-        Ok(())
-    })();
-    let _ = fs::remove_file(source);
-    result
-}
-
 impl Desktop {
-    pub fn export(&self, id: &str, capture: &Capture) -> Result<String, String> {
-        let scripts = self
-            .game
-            .join("End/Binaries/Win64/ue4ss/Mods/RetroFitsPortraitPose/Scripts");
+    pub fn export(
+        &self,
+        scripts: &Path,
+        id: &str,
+        capture: &Capture,
+        pose: Option<&Path>,
+    ) -> Result<String, String> {
         let depth = scripts.join(format!("studio-depth-{id}.hdr"));
         let clothing = scripts.join(format!("studio-depth-{id}-clothing.hdr"));
         let ready = scripts.join(format!("studio-depth-{id}.ready"));
@@ -84,17 +72,22 @@ impl Desktop {
                         .collect();
                     files.sort_unstable();
                     if let Some((_, path)) = files.iter().find(|(_, path)| complete_png(path)) {
-                        let target = capture.folder.join(format!(
-                            "{}-{}.png",
-                            capture.name,
-                            Local::now().format("%Y%m%d-%H%M%S%3f")
-                        ));
+                        let target = if let Some(pose) = pose {
+                            desktop::pose_thumbnail_path(pose)
+                        } else {
+                            capture.folder.join(format!(
+                                "{}-{}.png",
+                                capture.name,
+                                Local::now().format("%Y%m%d-%H%M%S%3f")
+                            ))
+                        };
                         save(
                             path,
                             &depth,
                             capture.shop.then_some(clothing.as_path()),
                             &target,
                             capture,
+                            pose.is_some(),
                         )
                         .map_err(|error| error.to_string())?;
                         return Ok(target.to_string_lossy().into_owned());
@@ -143,8 +136,12 @@ fn save(
     clothing: Option<&Path>,
     target: &Path,
     capture: &Capture,
+    thumbnail: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut output = tempfile::NamedTempFile::new_in(&capture.folder)?;
+    let folder = target
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing capture folder"))?;
+    let mut output = tempfile::NamedTempFile::new_in(folder)?;
     if !capture.portrait && !capture.transparent && capture.width == 0 && capture.height == 0 {
         io::copy(&mut fs::File::open(source)?, &mut output)?;
     } else {
@@ -156,6 +153,13 @@ fn save(
             (0, 0, image.width(), image.height())
         };
         let (w, h) = match (capture.width, capture.height) {
+            _ if thumbnail => {
+                let max = width.max(height).max(320);
+                (
+                    (width * 320).div_ceil(max).max(1),
+                    (height * 320).div_ceil(max).max(1),
+                )
+            }
             (0, 0) if capture.portrait => (width.min(1024), height.min(1024)),
             (0, 0) => (width, height),
             (w, h)
@@ -212,7 +216,11 @@ fn save(
         };
         output_image.write_to(&mut output, image::ImageFormat::Png)?;
     }
-    output.persist_noclobber(target)?;
+    if thumbnail {
+        output.persist(target)?;
+    } else {
+        output.persist_noclobber(target)?;
+    }
     Ok(())
 }
 
@@ -364,41 +372,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pose_thumbnail_is_discovered_and_exported_with_opaque_pixels() {
-        let folder = tempfile::tempdir().unwrap();
-        let pose = folder.path().join("pose-preview.tsv");
-        let source = folder.path().join("studio-thumbnail-test.png");
-        fs::write(
-            &pose,
-            format!(
-                "{}\nroot\t0\t0\t0\t0\t0\t0\t1\t1\t1\t1\n",
-                crate::uuu_pose::TSV_HEADER
-            ),
-        )
-        .unwrap();
-        assert!(
-            desktop::saved_poses(folder.path(), "PC0002")[0]
-                .thumbnail
-                .is_none()
-        );
-        RgbaImage::from_pixel(2, 2, image::Rgba([20, 40, 60, 0]))
-            .save(&source)
-            .unwrap();
-        save_pose_thumbnail(&source, &pose).unwrap();
-        let poses = desktop::saved_poses(folder.path(), "PC0002");
-        let thumbnail = poses[0].thumbnail.as_ref().unwrap();
-        assert_eq!(thumbnail, &folder.path().join("pose-preview.tsv.png"));
-        assert_eq!(
-            image::open(thumbnail)
-                .unwrap()
-                .into_rgba8()
-                .get_pixel(0, 0)
-                .0,
-            [20, 40, 60, 255]
-        );
-        assert!(!source.exists());
-    }
-    #[test]
     fn native_export_reads_an_hdr_depth_pass_and_writes_alpha() {
         let files = tempfile::tempdir().unwrap();
         let source = files.path().join("HighresScreenshot00001.png");
@@ -422,10 +395,19 @@ mod tests {
             shop: false,
             max: false,
         };
-        save(&source, &depth, None, &target, &capture).unwrap();
+        save(&source, &depth, None, &target, &capture, false).unwrap();
         let png = image::open(&target).unwrap().into_rgba8();
         assert_eq!(png.get_pixel(0, 0).0, [0; 4]);
         assert_eq!(png.get_pixel(1, 0).0, [240, 80, 10, 255]);
+
+        let pose = files.path().join("pose-example.tsv");
+        let thumbnail = desktop::pose_thumbnail_path(&pose);
+        fs::write(&thumbnail, "previous thumbnail").unwrap();
+        save(&source, &depth, None, &thumbnail, &capture, true).unwrap();
+        let png = image::open(&thumbnail).unwrap().into_rgba8();
+        assert_eq!(png.get_pixel(0, 0).0, [0; 4]);
+        assert_eq!(png.get_pixel(1, 0).0, [240, 80, 10, 255]);
+        assert!(source.is_file());
 
         let clothing = files.path().join("clothing.hdr");
         let shop_target = files.path().join("shop.png");
@@ -436,7 +418,7 @@ mod tests {
             shop: true,
             ..capture
         };
-        save(&source, &depth, Some(&clothing), &shop_target, &shop).unwrap();
+        save(&source, &depth, Some(&clothing), &shop_target, &shop, false).unwrap();
         let png = image::open(shop_target).unwrap().into_rgba8();
         assert_eq!(png.get_pixel(0, 0).0, [0; 4]);
         assert_eq!(png.get_pixel(1, 0).0, [112, 112, 112, 255]);
