@@ -311,6 +311,7 @@ impl super::Desktop {
                         }
                     }
                 }
+                outfits::group_mod_variants(&mut discovered);
                 outfits::profile(
                     &mut discovered,
                     &folder.join("retroFITS.json"),
@@ -319,6 +320,7 @@ impl super::Desktop {
                 );
                 let player = profiles.join(format!("{plugin}.json"));
                 outfits::profile(&mut discovered, &player, id, &character);
+                outfits::finish_mod_variants(&mut discovered);
                 used_profiles.insert(format!("{plugin}.json").to_ascii_lowercase());
                 output.extend(discovered);
             }

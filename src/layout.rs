@@ -1042,11 +1042,19 @@ fn outfit_options<'a>(
             let current = studio.outfit_choice(option);
             if option.choices.is_empty() {
                 let id = option.id.clone();
+                let labels = if matches!(
+                    option.slot,
+                    crate::outfits::Slot::Attachment(_) | crate::outfits::Slot::ZackDirt
+                ) {
+                    ["On", "Off"]
+                } else {
+                    ["Shown", "Hidden"]
+                };
                 menu = menu.push(
                     row![
                         text(&option.label).size(13).width(Fill),
                         ui.segmented()
-                            .labels(["Shown", "Hidden"])
+                            .labels(labels)
                             .selected(current)
                             .width(112)
                             .enabled(editable)
@@ -1283,6 +1291,7 @@ fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Ele
         } else {
             (
                 text(icon)
+                    .font(iced::Font::with_name("Fira Sans"))
                     .size(12)
                     .wrapping(iced::widget::text::Wrapping::None)
                     .into(),

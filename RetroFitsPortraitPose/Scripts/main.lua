@@ -48,7 +48,15 @@ loadObjectFromPackage = function(path)
     assert(packageName and objectName, "Expected a full Unreal object path")
     local data
     if UnrealVersion.IsBelow(5, 1) then
-        data = {ObjectPath = UEHelpers.FindOrAddFName(path)}
+        local objectPath
+        if path:match("_%d+$") then
+            -- Use Unreal's name conversion to preserve the numbered suffix on cooked meshes.
+            local strings = StaticFindObject("/Script/Engine.Default__KismetStringLibrary")
+            if valid(strings) and valid(strings.Conv_StringToName) then
+                objectPath = strings:Conv_StringToName(path)
+            end
+        end
+        data = {ObjectPath = objectPath or UEHelpers.FindOrAddFName(path)}
     else
         data = {PackageName = UEHelpers.FindOrAddFName(packageName),
             AssetName = UEHelpers.FindOrAddFName(objectName)}
@@ -83,13 +91,34 @@ local function clearPreview(retire)
     print(prefix .. "Preview cleared\n")
 end
 
+local cloudStandardMesh = "/Game/Character/Player/PC0000_00_Cloud_Standard/Model/PC0000_00.PC0000_00"
+local bloodOverlayNames = {[13] = "Cheek", [14] = "Palm", [15] = "BackOfHand", [25] = "Cheek2"}
+local aerithBloodMesh = "/game/character/player/pc0003_18_aerith_noribbonblood/model/pc0003_18.pc0003_18"
+local aerithNoRibbonMesh = "/Game/Character/Player/PC0003_10_Aerith_NoRibbon/Model/PC0003_10.PC0003_10"
+local zackDirtyMesh = "/Game/Character/Player/PC0009_02_Zack_Dirty/Model/PC0009_02.PC0009_02"
+
+local function isZackStandardOutfit(path)
+    local folder = path:lower():match("^/game/character/player/(pc0009_%w+_zack_%w+)/model/")
+    return folder == "pc0009_00_zack_standard" or folder == "pc0009_01_zack_aerithribbon"
+end
+
+local function isCloudBloodOverlay(path)
+    return path:lower():match("^/game/character/player/pc0000_%d%d_cloud_cutbrood%w+/model/pc0000_%d%d%.pc0000_%d%d$") ~= nil
+end
+
 local function previewAppearance(path)
+    if isCloudBloodOverlay(path) then path = cloudStandardMesh end
+    if path:lower() == aerithBloodMesh then path = aerithNoRibbonMesh end
     local asset = StaticFindObject(path)
-    if not valid(asset) then asset = loadObjectFromPackage(path) end
     local meshClass = StaticFindObject("/Script/Engine.SkeletalMesh")
     if valid(asset) and asset:IsA(meshClass) then return asset end
     local pathClass = path:sub(-2) == "_C" and path or path .. "_C"
     local generated = StaticFindObject(pathClass)
+    if not valid(generated) and not valid(asset) then
+        asset = loadObjectFromPackage(path)
+        if valid(asset) and asset:IsA(meshClass) then return asset end
+        generated = StaticFindObject(pathClass)
+    end
     if not valid(generated) then generated = loadObjectFromPackage(pathClass) end
     local characterClass = StaticFindObject("/Script/EndGame.EndPlayerCharacter")
     assert(valid(generated) and generated:IsAnyClass() and valid(characterClass)
@@ -155,10 +184,40 @@ local function applyPreviewMaterialPack(component, pack)
     assert(applied > 0, "The material pack has no matching slots on the outfit mesh")
 end
 
+local function applyZackDirt(component, shown)
+    local materials = component.SkeletalMesh.Materials
+    local function slotKey(material)
+        return material.MaterialSlotName:ToString():lower():gsub("^pc0009_%d%d_", "")
+    end
+    local dirty = {}
+    if shown then
+        local source = loadAsset(zackDirtyMesh, "SkeletalMesh").Materials
+        for i = 1, #source do
+            local material = source[i]
+            dirty[slotKey(material)] = material.MaterialInterface
+        end
+        local matched = 0
+        for i = 1, #materials do
+            if valid(dirty[slotKey(materials[i])]) then matched = matched + 1 end
+        end
+        assert(matched >= #source - 1 and matched > 0, "Zack's dirty materials do not match this outfit")
+    end
+    for i = 1, #materials do
+        local slot = materials[i]
+        local material = dirty[slotKey(slot)] or slot.MaterialInterface
+        if valid(material) then component:SetMaterial(i - 1, 0, material) end
+    end
+end
+
 local function applyWardrobe(component, path)
     if not valid(component) or not path then return {} end
     local failures = {}
-    for _, option in ipairs(previewWardrobes[path:lower()] or {}) do
+    local options = previewWardrobes[path:lower()] or {}
+    if options.zackDirty ~= nil then
+        local ok, reason = pcall(applyZackDirt, component, options.zackDirty)
+        if not ok then failures[#failures + 1] = tostring(reason) end
+    end
+    for _, option in ipairs(options) do
         local ok, reason = pcall(function()
             local slot = option.index or component:GetMaterialIndex(FName(option.slot))
             assert(slot >= 0 and slot < component:GetNumMaterials(), "Outfit material slot is unavailable")
@@ -1851,9 +1910,11 @@ if commandPath then
                 pcall(function() view.physics:SQEX_Bonamik_SetEnable(false) end)
                 pcall(function() view.physics:SetComponentTickEnabled(false) end)
             end
-            if valid(view.gloves) then
-                view.gloves:SetVisibility(false, false)
-                pcall(function() view.gloves:SetMasterPoseComponent(nil, true) end)
+            for _, attachment in pairs(view.attachments or {}) do
+                if valid(attachment) then
+                    attachment:SetVisibility(false, false)
+                    pcall(function() attachment:SetMasterPoseComponent(nil, true) end)
+                end
             end
         end
         local ok, failure = true, nil
@@ -1906,6 +1967,8 @@ if commandPath then
                 "title_menu_v1",
                 "character_tabs_v1",
                 "outfit_options_v1",
+                "outfit_options_v2",
+                "outfit_options_v3",
             }
         end
         assert(character and character:match("^PC%d%d%d%d$"), "Select a character")
@@ -2309,23 +2372,49 @@ if commandPath then
         if settings and settings.model then setStudioModelTransform(view, settings.model) end
     end
 
-    local function attachStudioGloves(view)
-        local body = preview.SkeletalMeshComponent
-        if not body.SkeletalMesh:GetFullName():lower():find("/pc0002_00_tifa_standard/model/pc0002_00.", 1, true) then return end
-        local source = valid(previewPoseComponent) and previewPoseComponent or body
-        local asset = loadAsset("/Game/Character/Weapon/WE0002_00_Tifa_LeatherGlove/Model/WE0002_00.WE0002_00", "SkeletalMesh")
-        local gloves = preview:AddComponentByClass(StaticFindObject("/Script/Engine.SkeletalMeshComponent"), false, {
+    local function addStudioAttachment(path, source)
+        local asset = loadAsset(path, "SkeletalMesh")
+        local attachment = preview:AddComponentByClass(StaticFindObject("/Script/Engine.SkeletalMeshComponent"), false, {
             Translation = {X = 0, Y = 0, Z = 0},
             Rotation = {X = 0, Y = 0, Z = 0, W = 1},
             Scale3D = {X = 1, Y = 1, Z = 1},
         }, false)
-        assert(valid(gloves), "Could not create Tifa's glove component")
-        gloves:SetSkeletalMesh(asset, true)
-        gloves:SetForcedLOD(1)
-        assert(valid(gloves.SetMasterPoseComponent), "Native glove pose following is unavailable")
-        gloves:SetMasterPoseComponent(source, true)
-        view.gloves = gloves
-        print(prefix .. "Tifa’s gloves now follow " .. source:GetFullName() .. "\n")
+        assert(valid(attachment), "Could not create the outfit attachment component")
+        attachment:SetSkeletalMesh(asset, true)
+        attachment:SetForcedLOD(1)
+        assert(valid(attachment.SetMasterPoseComponent), "Native attachment pose following is unavailable")
+        attachment:SetMasterPoseComponent(source, true)
+        print(prefix .. asset:GetFullName() .. " now follows " .. source:GetFullName() .. "\n")
+        return attachment
+    end
+
+    local function syncStudioAttachments(view)
+        local body = preview.SkeletalMeshComponent
+        local path = view.modelPath
+        local desired = {}
+        if isCloudBloodOverlay(path) or path:lower() == aerithBloodMesh then
+            desired[path] = true
+        elseif path:lower() == cloudStandardMesh:lower() then
+            local options = previewWardrobes[path:lower()]
+            for index in pairs(options and options.attachments or {}) do
+                local mesh = string.format("PC0000_%02d", index)
+                local overlay = string.format("/Game/Character/Player/%s_Cloud_CutBrood%s/Model/%s.%s",
+                    mesh, bloodOverlayNames[index], mesh, mesh)
+                desired[overlay] = true
+            end
+        elseif body.SkeletalMesh:GetFullName():lower():find("/pc0002_00_tifa_standard/model/pc0002_00.", 1, true) then
+            desired["/Game/Character/Weapon/WE0002_00_Tifa_LeatherGlove/Model/WE0002_00.WE0002_00"] = true
+        end
+
+        local source = valid(previewPoseComponent) and previewPoseComponent or body
+        local attachments = view.attachments or {}
+        view.attachments = attachments
+        for asset, attachment in pairs(attachments) do
+            if valid(attachment) then attachment:SetVisibility(desired[asset] == true, false) end
+        end
+        for asset in pairs(desired) do
+            if not valid(attachments[asset]) then attachments[asset] = addStudioAttachment(asset, source) end
+        end
     end
 
     local studioPhysicsRequested = true
@@ -2623,7 +2712,7 @@ if commandPath then
                 assert(studioCamera and valid(studioCamera.actor.K2_TeleportTo), "Camera orbit is unavailable")
                 studioCamera.modelPath = mesh
                 setStudioLighting(studioLighting)
-                attachStudioGloves(studioCamera)
+                syncStudioAttachments(studioCamera)
                 studioCamera.physicsPending = studioPhysicsRequested
                 startStudioUpdates()
             end)
@@ -3203,7 +3292,7 @@ if commandPath then
             local view = studioCamera
             view.modelPath = pose.mesh
             setStudioLighting(studioLighting)
-            attachStudioGloves(view)
+            syncStudioAttachments(view)
             updateStudioCamera()
             ExecuteWithDelay(120, function()
                 ExecuteInGameThread(function()
@@ -3330,25 +3419,38 @@ if commandPath then
     studioActions.outfit_options = function(path, values)
         assert(path and path:match("^/[%w_./-]+$"), "Invalid outfit path")
         assert(values and #values <= 32768, "Invalid outfit options")
-        local options = {}
+        local options = {attachments = {}}
+        local count = 0
         if values ~= "-" then
             for spec in values:gmatch("([^,]+)") do
-                local kind, key, value = spec:match("^([ni])([%da-f]+)=(.+)$")
-                assert(key and #options < 64, "Invalid outfit option")
+                local kind, key, value = spec:match("^([niap])([%da-f]+)=(.+)$")
+                count = count + 1
+                assert(key and count <= 64, "Invalid outfit option")
                 assert(value == "hidden" or value == "shown" or value:match("^/[%w_./-]+$"),
                     "Invalid outfit material")
-                local index, slot
-                if kind == "i" then
-                    index = tonumber(key)
-                    assert(index and index < 128, "Invalid outfit slot number")
+                if kind == "p" then
+                    assert(key == "0" and isZackStandardOutfit(path)
+                        and (value == "shown" or value == "hidden"), "Invalid Zack material option")
+                    options.zackDirty = value == "shown"
+                elseif kind == "a" then
+                    local index = tonumber(key)
+                    assert(path:lower() == cloudStandardMesh:lower() and bloodOverlayNames[index]
+                        and (value == "shown" or value == "hidden"), "Invalid Blood overlay")
+                    options.attachments[index] = value == "shown" and true or nil
                 else
-                    assert(#key % 2 == 0 and #key <= 256, "Invalid outfit slot name")
-                    slot = key:gsub("..", function(pair) return string.char(tonumber(pair, 16)) end)
+                    local index, slot
+                    if kind == "i" then
+                        index = tonumber(key)
+                        assert(index and index < 128, "Invalid outfit slot number")
+                    else
+                        assert(#key % 2 == 0 and #key <= 256, "Invalid outfit slot name")
+                        slot = key:gsub("..", function(pair) return string.char(tonumber(pair, 16)) end)
+                    end
+                    options[#options + 1] = {index = index, slot = slot, value = value}
                 end
-                options[#options + 1] = {index = index, slot = slot, value = value}
             end
         end
-        previewWardrobes[path:lower()] = #options > 0 and options or nil
+        previewWardrobes[path:lower()] = count > 0 and options or nil
         if not previewOutfitPath or previewOutfitPath:lower() ~= path:lower() or not valid(preview) then
             return {}
         end
@@ -3358,6 +3460,7 @@ if commandPath then
             for _, reason in ipairs(applyWardrobe(previewPoseComponent, path)) do failures[#failures + 1] = reason end
         end
         if #failures > 0 then error(failures[1], 0) end
+        if studioCamera then syncStudioAttachments(studioCamera) end
         return {}
     end
 
@@ -3371,7 +3474,7 @@ if commandPath then
             saved = savedPose, scene = scenePreview, scrub = scrubSession,
             settings = studioViewAdjustments(view),
             rotation = view and view.originalModelRotation, path = view and view.modelPath,
-            heading = view and view.baseHeading, gloves = view and view.gloves,
+            heading = view and view.baseHeading, attachments = view and view.attachments,
             physics = view and view.physics, physicsEnabled = view and view.physicsEnabled,
         }
         if closeStudioCamera then closeStudioCamera() end
@@ -3391,7 +3494,7 @@ if commandPath then
         assert(valid(preview), "The character is no longer available in this scene")
         captureMainView({tostring(studioFov), "1", "1", "soft", "1"}, true)
         local view = studioCamera
-        view.modelPath, view.baseHeading, view.gloves = slot.path, slot.heading, slot.gloves
+        view.modelPath, view.baseHeading, view.attachments = slot.path, slot.heading, slot.attachments
         view.originalModelRotation = slot.rotation
         view.modelTransform = slot.settings and slot.settings.model
         view.physics, view.physicsEnabled = slot.physics, slot.physicsEnabled
@@ -3575,13 +3678,17 @@ if commandPath then
             end
             if clothingOnly then hideSilhouette() end
             capture:ShowOnlyComponent(mesh)
-            if valid(view.gloves) then capture:ShowOnlyComponent(view.gloves) end
+            for _, attachment in pairs(view.attachments or {}) do
+                if valid(attachment) then capture:ShowOnlyComponent(attachment) end
+            end
             if not view.soloCapture and not clothingOnly and not silhouette then
                 for _, slot in pairs(parkedPreviews) do
                     if valid(slot.actor) and not slot.actor.bHidden then
                         local component = valid(slot.pose) and slot.pose or slot.actor.SkeletalMeshComponent
                         if valid(component) then capture:ShowOnlyComponent(component) end
-                        if valid(slot.gloves) then capture:ShowOnlyComponent(slot.gloves) end
+                        for _, attachment in pairs(slot.attachments or {}) do
+                            if valid(attachment) then capture:ShowOnlyComponent(attachment) end
+                        end
                     end
                 end
             end
@@ -4105,7 +4212,15 @@ if commandPath then
     register("rfportrait_studio", function(args)
         local scene = scenePreview
         local failure
-        if args[2] == "play" and scene and not scene.started and not scene.transitioning then
+        local action, path = args[2], args[3]
+        if path and (action == "outfit" or action == "model") then
+            -- Resolve cold packages before the post-physics callback that swaps the preview.
+            local ok, problem = pcall(function()
+                previewAppearance(path)
+                if isCloudBloodOverlay(path) or path:lower() == aerithBloodMesh then loadAsset(path, "SkeletalMesh") end
+            end)
+            if not ok then failure = tostring(problem) end
+        elseif action == "play" and scene and not scene.started and not scene.transitioning then
             -- Package loading is dispatched from the mailbox, outside the
             -- ForceNetUpdate hook. Pose changes still run after physics.
             local ok, problem = pcall(prepareScenePlayback, scene)

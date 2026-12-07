@@ -280,6 +280,8 @@ pub struct Studio {
     pub outfits: Vec<Outfit>,
     pub outfit_options_open: bool,
     outfit_options_supported: bool,
+    blood_options_supported: bool,
+    stock_appearance_options_supported: bool,
     outfit_choices: Choices,
     pub active: bool,
     pub is_scene: bool,
@@ -403,6 +405,8 @@ impl Studio {
             outfits: Vec::new(),
             outfit_options_open: false,
             outfit_options_supported: false,
+            blood_options_supported: false,
+            stock_appearance_options_supported: false,
             outfit_choices: Choices::new(),
             active: false,
             is_scene: false,
@@ -1042,7 +1046,8 @@ impl Studio {
                     .and_then(|outfit| outfit.options.iter().find(|option| option.id == id))
                     && value < option.choices.len().max(2)
                 {
-                    self.outfit_choices.insert((self.mesh.clone(), id), value);
+                    self.outfit_choices
+                        .insert((option.choice_path(&self.mesh).to_owned(), id), value);
                     self.sync_outfit_options();
                 }
             }
@@ -1632,7 +1637,9 @@ impl Studio {
                     .outfits
                     .iter()
                     .find(|outfit| outfit.path.eq_ignore_ascii_case(mesh))
-                    .filter(|outfit| self.outfit_options_supported && !outfit.options.is_empty())
+                    .filter(|outfit| {
+                        self.supports_outfit_options(outfit) && !outfit.options.is_empty()
+                    })
                     .map(|outfit| outfit.wardrobe_args(&parked.outfit_choices));
                 Some(if let Some(args) = args {
                     format!("{} {args}", tab.id)
@@ -1746,6 +1753,7 @@ impl Studio {
 
     fn add_outfit(&mut self, path: &str, label: &str) {
         if valid_object(path)
+            && !crate::outfits::is_stock_option_asset(path)
             && !self
                 .outfits
                 .iter()
@@ -1762,7 +1770,17 @@ impl Studio {
     }
 
     pub fn modular_outfit_supported(&self) -> bool {
+        self.selected_outfit()
+            .is_some_and(|outfit| self.supports_outfit_options(outfit))
+    }
+
+    fn supports_outfit_options(&self, outfit: &Outfit) -> bool {
         self.outfit_options_supported
+            && outfit.options.iter().all(|option| match option.slot {
+                crate::outfits::Slot::Attachment(_) => self.blood_options_supported,
+                crate::outfits::Slot::ZackDirt => self.stock_appearance_options_supported,
+                _ => true,
+            })
     }
 
     pub fn outfit_choice(&self, option: &crate::outfits::ModularOption) -> usize {
@@ -1771,10 +1789,9 @@ impl Studio {
 
     fn sync_outfit_options(&mut self) {
         if self.active
-            && self.outfit_options_supported
             && let Some(outfit) = self
                 .selected_outfit()
-                .filter(|outfit| !outfit.options.is_empty())
+                .filter(|outfit| self.supports_outfit_options(outfit) && !outfit.options.is_empty())
         {
             let args = outfit.wardrobe_args(&self.outfit_choices);
             self.control("outfit_options", args);
@@ -2465,6 +2482,10 @@ impl Studio {
                 self.title_menu_supported = detail.lines().any(|line| line == "title_menu_v1");
                 self.outfit_options_supported =
                     detail.lines().any(|line| line == "outfit_options_v1");
+                self.blood_options_supported =
+                    detail.lines().any(|line| line == "outfit_options_v2");
+                self.stock_appearance_options_supported =
+                    detail.lines().any(|line| line == "outfit_options_v3");
                 self.character_tabs_supported =
                     detail.lines().any(|line| line == "character_tabs_v1");
                 if !self.bridge_ready {
