@@ -474,12 +474,17 @@ impl Layout {
             .on_input(Message::Mesh)
             .on_submit(Message::Action(Action::ApplyMesh))
             .build();
-        let selected = studio
-            .outfits
+        let outfits = crate::outfits::rows(&studio.outfits);
+        let selected = outfits
             .iter()
-            .find(|outfit| outfit.path == studio.mesh)
+            .find(|row| {
+                row.paths
+                    .iter()
+                    .any(|path| path.eq_ignore_ascii_case(studio.mesh.trim()))
+            })
             .cloned();
-        let model = Dropdown::new(ui.appearance, studio.outfits.clone(), selected, |value| {
+        let options = outfit_options(ui, studio, selected.as_ref());
+        let model = Dropdown::new(ui.appearance, outfits, selected, |value| {
             Message::Action(Action::Outfit(value))
         })
         .placeholder("Choose outfit")
@@ -508,9 +513,17 @@ impl Layout {
                 ]
                 .spacing(4)
                 .width(if self.width < 480. { 96 } else { 140 }),
-                column![text("Character model"), model]
-                    .spacing(4)
-                    .width(Fill),
+                column![
+                    text("Character model"),
+                    row![model, options].spacing(6).align_y(iced::Center)
+                ]
+                .spacing(4)
+                .width(Fill),
+            ]
+            .align_y(iced::Alignment::End)
+            .spacing(10),
+            row![
+                outfit,
                 action_button(
                     ui,
                     "Refresh Models",
@@ -518,9 +531,8 @@ impl Layout {
                     !studio.busy_except_pose_updates()
                 ),
             ]
-            .align_y(iced::Alignment::End)
-            .spacing(10),
-            outfit,
+            .spacing(6)
+            .align_y(iced::Center),
         ]
         .spacing(6);
 
@@ -957,6 +969,141 @@ struct CharacterTabVisual {
     name: &'static str,
     selected: bool,
     show_close: bool,
+}
+
+fn outfit_options<'a>(
+    ui: UiContext,
+    studio: &'a Studio,
+    row: Option<&crate::outfits::OutfitRow>,
+) -> Element<'a, Message> {
+    use sk_iced::components::Popup;
+
+    let variants = row.filter(|row| row.paths.len() > 1);
+    let options = studio
+        .selected_outfit()
+        .map_or(&[][..], |outfit| outfit.options.as_slice());
+    let has_options = variants.is_some() || !options.is_empty();
+    let enabled = !studio.busy();
+    let anchor = ui
+        .button("Outfit options")
+        .enabled(has_options && (enabled || studio.outfit_options_open))
+        .tone(if studio.outfit_options_open && has_options {
+            ButtonTone::Important
+        } else {
+            ButtonTone::Default
+        })
+        .on_press(Message::Action(Action::ToggleOutfitOptions))
+        .build();
+
+    let mut menu = column![].spacing(6);
+    if let Some(variants) = variants {
+        menu = menu.push(text("Variant").size(16));
+        for (index, path) in variants.paths.iter().enumerate() {
+            let Some(outfit) = studio.outfits.iter().find(|outfit| &outfit.path == path) else {
+                continue;
+            };
+            let label = if variants
+                .paths
+                .iter()
+                .filter(|candidate| {
+                    studio
+                        .outfits
+                        .iter()
+                        .any(|other| &other.path == *candidate && other.label == outfit.label)
+                })
+                .count()
+                > 1
+            {
+                format!("{} ({})", outfit.label, index + 1)
+            } else {
+                outfit.label.clone()
+            };
+            menu = menu.push(
+                ui.button(label)
+                    .width(Fill)
+                    .tone(if studio.mesh.eq_ignore_ascii_case(path) {
+                        ButtonTone::Important
+                    } else {
+                        ButtonTone::Default
+                    })
+                    .enabled(enabled)
+                    .on_press(Message::Action(Action::OutfitVariant(path.clone())))
+                    .build(),
+            );
+        }
+    }
+    if !options.is_empty() {
+        menu = menu.push(text("Modular options").size(16));
+        if !studio.modular_outfit_supported() {
+            menu = menu.push(text("Restart Rebirth to load the updated bridge.").size(13));
+        }
+        let editable = enabled && studio.modular_outfit_supported();
+        for option in options {
+            let current = studio.outfit_choice(option);
+            if option.choices.is_empty() {
+                let id = option.id.clone();
+                menu = menu.push(
+                    row![
+                        text(&option.label).size(13).width(Fill),
+                        ui.segmented()
+                            .labels(["Shown", "Hidden"])
+                            .selected(current)
+                            .width(112)
+                            .enabled(editable)
+                            .feedback(false)
+                            .on_select(move |value| Message::Action(Action::OutfitOption(
+                                id.clone(),
+                                value
+                            )))
+                            .build(),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                );
+            } else {
+                menu = menu.push(text(&option.label).size(13));
+                menu = menu.push(
+                    Dropdown::new(
+                        ui.appearance,
+                        option.choices.clone(),
+                        option.choices.get(current).cloned(),
+                        move |material| {
+                            let index = option
+                                .choices
+                                .iter()
+                                .position(|choice| choice == &material)
+                                .expect("selected outfit material");
+                            Message::Action(Action::OutfitOption(option.id.clone(), index))
+                        },
+                    )
+                    .width(Fill)
+                    .enabled(editable)
+                    .build(),
+                );
+            }
+        }
+    }
+    let content = Panel::new(
+        ui.appearance,
+        container(
+            ScrollArea::new(
+                ui.appearance,
+                container(menu).width(Fill).padding(PAGE_GUTTER),
+            )
+            .width(Fill)
+            .height(Length::Shrink)
+            .vertical(Scrollbar::embedded().spacing(0))
+            .build(),
+        )
+        .max_height(360),
+    )
+    .width(Fill);
+    Popup::new(anchor, content)
+        .max_width(300.)
+        .open(studio.outfit_options_open && has_options)
+        .policy(ui.motion)
+        .on_dismiss(Message::Action(Action::CloseOutfitOptions))
+        .into()
 }
 
 fn character_tabs(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Message> {

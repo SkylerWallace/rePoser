@@ -1,5 +1,8 @@
-use crate::{archives, scene_timing};
-use serde_json::Value;
+use crate::{
+    archives,
+    outfits::{self, CookedWardrobe, Outfit},
+    scene_timing, valid_object,
+};
 use std::{
     collections::HashMap,
     ffi::{OsStr, OsString},
@@ -236,98 +239,103 @@ impl super::Desktop {
         build_manifest(scene, character, &timing)
     }
 
-    pub fn meshes(&self, id: &str, character: &str) -> Result<String, String> {
-        let mut output = String::new();
-        if game_running() {
-            output.push_str("@game\trunning\n");
-        }
+    pub fn meshes(&self, id: &str, character: &str) -> Result<(bool, Vec<Outfit>), String> {
         let mods = self.game.join("End/Mods");
-        let key = character.split_whitespace().collect::<String>();
-        for profile in entries(&mods.join(".retroprofiles")).filter(|path| extension(path, "json"))
-        {
-            let Ok(contents) = fs::read_to_string(profile) else {
-                continue;
-            };
-            let Ok(profile): Result<Value, _> =
-                serde_json::from_str(contents.trim_start_matches('\u{feff}'))
-            else {
-                continue;
-            };
-            let Some(outfits) = profile["outfits"].as_array() else {
-                continue;
-            };
-            for outfit in outfits {
-                let target = &outfit["match"];
-                let Some(owner) = target["character"].as_str() else {
+        let profiles = mods.join(".retroprofiles");
+        let character: String = character.split_whitespace().collect();
+        let mut output = Vec::new();
+        let mut used_profiles = std::collections::HashSet::new();
+        let mut folders: Vec<_> = entries(&mods).filter(|path| path.is_dir()).collect();
+        folders.sort_unstable();
+        for folder in folders {
+            for manifest in entries(&folder)
+                .filter(|path| extension(path, "uplugin") || extension(path, "rfplugin"))
+            {
+                let Some(plugin) = manifest.file_stem().and_then(OsStr::to_str) else {
                     continue;
                 };
-                if !owner.eq_ignore_ascii_case(id) && !owner.eq_ignore_ascii_case(&key) {
+                if ["Dresscode", "FF7RML"]
+                    .iter()
+                    .any(|framework| plugin.eq_ignore_ascii_case(framework))
+                {
                     continue;
                 }
-                let Some(asset) = target["asset"].as_str().filter(|asset| valid_asset(asset))
-                else {
-                    continue;
-                };
-                let name = outfit["displayName"]
-                    .as_str()
-                    .filter(|label| !label.is_empty())
-                    .or_else(|| target["name"].as_str().filter(|label| !label.is_empty()))
-                    .unwrap_or_else(|| asset.rsplit('.').next().unwrap());
-                let label =
-                    beach_label(asset).unwrap_or_else(|| name.replace(['\r', '\n', '\t'], " "));
-                writeln!(output, "{asset}\t{label}").unwrap();
-            }
-        }
-        for folder in entries(&mods).filter(|path| path.is_dir()) {
-            for plugin in entries(&folder).filter(|path| extension(path, "uplugin")) {
-                let Some(plugin) = plugin.file_stem().and_then(OsStr::to_str) else {
-                    continue;
-                };
+                let mut models = Vec::new();
+                let mut packages = Vec::new();
                 for archive in WalkDir::new(folder.join("Content/Paks"))
+                    .sort_by_file_name()
                     .into_iter()
                     .filter_map(Result::ok)
                     .filter(|file| file.file_type().is_file() && extension(file.path(), "utoc"))
                 {
-                    let Ok(list) = archives::list_models(archive.path()) else {
-                        continue;
-                    };
-                    for entry in list.lines() {
-                        let Some(package) = entry.strip_suffix(".uasset") else {
+                    if let Ok((paths, metadata)) = archives::outfit_packages(archive.path()) {
+                        models.extend(paths);
+                        packages.extend(metadata);
+                    }
+                }
+                let mut wardrobe = CookedWardrobe::default();
+                for package in &packages {
+                    outfits::read_wardrobe(package, &mut wardrobe);
+                }
+                let mut discovered: Vec<_> = packages
+                    .iter()
+                    .flat_map(|package| {
+                        outfits::read_registrations(package, &character, plugin, &wardrobe)
+                    })
+                    .collect();
+                if discovered.is_empty() {
+                    for model in models {
+                        let Some(package) = model.strip_suffix(".uasset") else {
                             continue;
                         };
                         let Some((_, body)) = package.rsplit_once("/Model/") else {
                             continue;
                         };
-                        if body.is_empty()
-                            || !body
-                                .bytes()
-                                .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+                        let mut parts = body.split('_');
+                        let owner = parts.next().unwrap_or_default();
+                        if (!owner.eq_ignore_ascii_case(id)
+                            && !owner.eq_ignore_ascii_case(&character))
+                            || parts.any(|part| {
+                                ["BNM", "KDI", "Skeleton", "PhysicsAsset", "Condition", "vfx"]
+                                    .iter()
+                                    .any(|excluded| part.eq_ignore_ascii_case(excluded))
+                            })
                         {
                             continue;
                         }
-                        let mut parts = body.split('_');
-                        let owner = parts.next().unwrap();
-                        if !owner.eq_ignore_ascii_case(id) && !owner.eq_ignore_ascii_case(&key) {
-                            continue;
+                        let path = format!("/{plugin}{package}.{body}");
+                        if valid_object(&path) {
+                            let mut outfit = Outfit::plain(&path, &body.replace('_', " "));
+                            outfit.options = wardrobe.options(&[&path], plugin);
+                            discovered.push(outfit);
                         }
-                        if parts.any(|part| {
-                            ["BNM", "KDI", "Skeleton", "PhysicsAsset", "Condition", "vfx"]
-                                .iter()
-                                .any(|excluded| part.eq_ignore_ascii_case(excluded))
-                        }) {
-                            continue;
-                        }
-                        writeln!(
-                            output,
-                            "/{plugin}{package}.{body}\t{}",
-                            body.replace('_', " ")
-                        )
-                        .unwrap();
                     }
                 }
+                outfits::profile(
+                    &mut discovered,
+                    &folder.join("retroFITS.json"),
+                    id,
+                    &character,
+                );
+                let player = profiles.join(format!("{plugin}.json"));
+                outfits::profile(&mut discovered, &player, id, &character);
+                used_profiles.insert(format!("{plugin}.json").to_ascii_lowercase());
+                output.extend(discovered);
             }
         }
-        Ok(output)
+
+        let mut loose_profiles: Vec<_> = entries(&profiles)
+            .filter(|path| extension(path, "json"))
+            .collect();
+        loose_profiles.sort_unstable();
+        for profile in loose_profiles {
+            if let Some(file) = profile.file_name().and_then(OsStr::to_str)
+                && !used_profiles.contains(&file.to_ascii_lowercase())
+            {
+                outfits::profile(&mut output, &profile, id, &character);
+            }
+        }
+        Ok((game_running(), output))
     }
 }
 
@@ -342,49 +350,6 @@ fn entries(folder: &Path) -> impl Iterator<Item = PathBuf> {
 fn extension(path: &Path, suffix: &str) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case(suffix))
-}
-
-fn valid_asset(asset: &str) -> bool {
-    let Some((package, name)) = asset.rsplit_once('.') else {
-        return false;
-    };
-    let valid = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
-    package.starts_with('/')
-        && package.len() > 1
-        && !name.is_empty()
-        && name.bytes().all(valid)
-        && package
-            .bytes()
-            .all(|b| valid(b) || matches!(b, b'/' | b'.'))
-}
-
-fn beach_label(asset: &str) -> Option<String> {
-    let asset = asset.to_ascii_lowercase();
-    let tail = asset.strip_prefix("/beachbabes/bp/")?;
-    let (style, name) = tail.rsplit_once('.').map(|(path, color)| {
-        (
-            path.rsplit_once('/').map_or("", |(folders, _)| folders),
-            color,
-        )
-    })?;
-    let style = match style {
-        "" => "",
-        "longhair" => " (Long hair)",
-        "yass" => " (Yassified)",
-        "longhair/yass" => " (Long hair, Yassified)",
-        _ => return None,
-    };
-    let mut letters = if name == "afteradark" {
-        "afterdark"
-    } else {
-        name
-    }
-    .chars();
-    Some(format!(
-        "{}{}{style}",
-        letters.next()?.to_uppercase(),
-        letters.as_str()
-    ))
 }
 
 fn build_manifest(scene: &str, character: &str, timing: &str) -> Result<String, String> {

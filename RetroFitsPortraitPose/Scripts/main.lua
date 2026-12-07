@@ -1,6 +1,8 @@
 local UEHelpers = require("UEHelpers")
 local preview
 local previewClip
+local previewOutfitPath
+local previewWardrobes = {}
 local previewPoseComponent
 local studioFace
 local snapshotPortraitHeight
@@ -61,6 +63,7 @@ local function clearPreview(retire)
     studioFace = nil
     preview = nil
     previewClip = nil
+    previewOutfitPath = nil
     previewPoseComponent = nil
     snapshotPortraitHeight = nil
     stagedPreview = false
@@ -113,24 +116,70 @@ local beachBabesColors = {
     purple = "purple",
 }
 
+local gymMakeupMaterialSlots = {
+    fannypack = "fannypack", hairclip = "hairclip", nike = "nike",
+    NP0002_00_Hair = "NP0002_00_Hair", NP0070_01_Body = "NP0070_01_Body",
+    NP0070_03_BodyA = "NP0070_03_BodyA", pant = "pant",
+    PC0002_00_Hair = "PC0002_00_Hair", PC0002_00_Head = "PC0002_00_Head_v2",
+    PC0002_00_Skin = "PC0002_00_Skin", PC0002_08_Hair = "PC0002_08_Hair",
+    shirt = "shirt", visorband = "visorband", visorcap = "visorcap",
+    walkman = "walkman", walkman_g = "walkman_g",
+}
+
 local function applyPreviewMaterialPack(component, pack)
-    local packName = pack:GetFullName():match("^EndMaterialPack /BeachBabes/BP/.+%.([%w]+)_MP$")
-    local color = packName and beachBabesColors[packName]
-    assert(color, "This outfit's material pack is not supported by Portrait Studio yet")
-    -- These are the slot mappings in the cooked Beach Babes MaterialAssets maps.
-    -- All four hairstyles share the same mappings for a given color.
-    local slotMaterials = {
-        t_swimsuit = "t_swimsuit_" .. color,
-        t_swimsuit_filmic = "t_swimsuit_filmic_" .. (color == "blackout" and "afterdark" or color),
-    }
-    local root = "/BeachBabes/Material/tifa_recolor/"
+    local fullName = pack:GetFullName()
+    local root, slotMaterials, optionalSlots
+    if fullName:lower() == "endmaterialpack /tifacostagymoutfit/metadata/makeup_materialpack.makeup_materialpack" then
+        root, slotMaterials, optionalSlots = "/TifaCostaGymOutfit/Material/", gymMakeupMaterialSlots, true
+    else
+        local packName = fullName:match("^EndMaterialPack /BeachBabes/BP/.+%.([%w]+)_MP$")
+        local color = packName and beachBabesColors[packName]
+        assert(color, "This outfit's material pack is not supported by Portrait Studio yet")
+        root = "/BeachBabes/Material/tifa_recolor/"
+        slotMaterials = {
+            t_swimsuit = "t_swimsuit_" .. color,
+            t_swimsuit_filmic = "t_swimsuit_filmic_" .. (color == "blackout" and "afterdark" or color),
+        }
+    end
+    local applied = 0
     for slot, name in pairs(slotMaterials) do
         local index = component:GetMaterialIndex(FName(slot))
-        assert(index >= 0, "The Beach Babes mesh has no material slot named " .. slot)
-        local material = loadAsset(root .. name .. "." .. name, "MaterialInterface")
-        component:SetMaterial(index, 0, material)
-        print(prefix .. "Applied variant material " .. name .. " to " .. slot .. "\n")
+        assert(index >= 0 or optionalSlots, "The outfit mesh has no material slot named " .. slot)
+        if index >= 0 then
+            local material = loadAsset(root .. name .. "." .. name, "MaterialInterface")
+            component:SetMaterial(index, 0, material)
+            applied = applied + 1
+            print(prefix .. "Applied outfit material " .. name .. " to " .. slot .. "\n")
+        end
     end
+    assert(applied > 0, "The material pack has no matching slots on the outfit mesh")
+end
+
+local function applyWardrobe(component, path)
+    if not valid(component) or not path then return {} end
+    local failures = {}
+    for _, option in ipairs(previewWardrobes[path:lower()] or {}) do
+        local ok, reason = pcall(function()
+            local slot = option.index or component:GetMaterialIndex(FName(option.slot))
+            assert(slot >= 0 and slot < component:GetNumMaterials(), "Outfit material slot is unavailable")
+            if option.value == "hidden" or option.value == "shown" then
+                local lods = component:GetNumLODs()
+                assert(lods > 0 and lods <= 16, "Outfit LOD count is unavailable")
+                for lod = 0, lods - 1 do
+                    component:ShowMaterialSection(slot, -1, option.value == "shown", lod)
+                end
+            else
+                local material = option.material
+                if not valid(material) then
+                    material = loadAsset(option.value, "MaterialInterface")
+                    option.material = material
+                end
+                component:SetMaterial(slot, 0, material)
+            end
+        end)
+        if not ok then failures[#failures + 1] = tostring(reason) end
+    end
+    return failures
 end
 
 local function spawnPreview(args, staticPose, studio)
@@ -201,6 +250,7 @@ local function spawnPreview(args, staticPose, studio)
         component:SetSkeletalMesh(mesh, true)
         if defaults then copyPreviewMaterials(defaults, component) end
         if valid(pack) then applyPreviewMaterialPack(component, pack) end
+        applyWardrobe(component, args[1])
         if args[6] == "stage" then
             -- UE4 uses 1 for mesh LOD 0 and 0 for automatic selection.
             component:SetForcedLOD(1)
@@ -227,6 +277,7 @@ local function spawnPreview(args, staticPose, studio)
     end
     clearPreview()
     preview = actor
+    previewOutfitPath = args[1]
     previewClip = animation
     stagedPreview = args[6] == "stage"
     previewElevation, previewGroundOffset = elevation, groundOffset
@@ -1612,6 +1663,7 @@ if commandPath then
             local original = preview.SkeletalMeshComponent
             component:SetSkeletalMesh(original.SkeletalMesh, true)
             copyPreviewMaterials(original, component)
+            applyWardrobe(component, previewOutfitPath)
             component:SetForcedLOD(1)
             if staticPose then
                 local matched = 0
@@ -1853,6 +1905,7 @@ if commandPath then
                 "pose_editor_v2",
                 "title_menu_v1",
                 "character_tabs_v1",
+                "outfit_options_v1",
             }
         end
         assert(character and character:match("^PC%d%d%d%d$"), "Select a character")
@@ -2386,6 +2439,7 @@ if commandPath then
         previewPoseComponent = output
         output:SetSkeletalMesh(mesh, true)
         copyPreviewMaterials(body, output)
+        applyWardrobe(output, previewOutfitPath)
         output:SetForcedLOD(1)
         output:SetVisibility(false, false)
 
@@ -3273,10 +3327,45 @@ if commandPath then
         if rate ~= 0 then controlPreviewClip({"play"}, rate) end
         return studioActions.status()
     end
+    studioActions.outfit_options = function(path, values)
+        assert(path and path:match("^/[%w_./-]+$"), "Invalid outfit path")
+        assert(values and #values <= 32768, "Invalid outfit options")
+        local options = {}
+        if values ~= "-" then
+            for spec in values:gmatch("([^,]+)") do
+                local kind, key, value = spec:match("^([ni])([%da-f]+)=(.+)$")
+                assert(key and #options < 64, "Invalid outfit option")
+                assert(value == "hidden" or value == "shown" or value:match("^/[%w_./-]+$"),
+                    "Invalid outfit material")
+                local index, slot
+                if kind == "i" then
+                    index = tonumber(key)
+                    assert(index and index < 128, "Invalid outfit slot number")
+                else
+                    assert(#key % 2 == 0 and #key <= 256, "Invalid outfit slot name")
+                    slot = key:gsub("..", function(pair) return string.char(tonumber(pair, 16)) end)
+                end
+                options[#options + 1] = {index = index, slot = slot, value = value}
+            end
+        end
+        previewWardrobes[path:lower()] = #options > 0 and options or nil
+        if not previewOutfitPath or previewOutfitPath:lower() ~= path:lower() or not valid(preview) then
+            return {}
+        end
+        local body = preview.SkeletalMeshComponent
+        local failures = applyWardrobe(body, path)
+        if valid(previewPoseComponent) then
+            for _, reason in ipairs(applyWardrobe(previewPoseComponent, path)) do failures[#failures + 1] = reason end
+        end
+        if #failures > 0 then error(failures[1], 0) end
+        return {}
+    end
+
     local function takeCharacter()
         local view = studioCamera
         local slot = {
             actor = preview, clip = previewClip, pose = previewPoseComponent, face = studioFace,
+            outfit = previewOutfitPath, wardrobes = previewWardrobes,
             height = snapshotPortraitHeight, staged = stagedPreview, offset = previewOffset,
             elevation = previewElevation, ground = previewGroundOffset,
             saved = savedPose, scene = scenePreview, scrub = scrubSession,
@@ -3288,12 +3377,14 @@ if commandPath then
         if closeStudioCamera then closeStudioCamera() end
         preview, previewClip, previewPoseComponent, studioFace = nil, nil, nil, nil
         savedPose, scenePreview, scrubSession = nil, nil, nil
+        previewOutfitPath, previewWardrobes = nil, {}
         previewOffset, previewNeedsStageAnchor = 0, false
         return slot
     end
 
     local function putCharacter(slot)
         preview, previewClip, previewPoseComponent, studioFace = slot.actor, slot.clip, slot.pose, slot.face
+        previewOutfitPath, previewWardrobes = slot.outfit, slot.wardrobes
         snapshotPortraitHeight, stagedPreview, previewOffset = slot.height, slot.staged, slot.offset
         previewElevation, previewGroundOffset = slot.elevation, slot.ground
         savedPose, scenePreview, scrubSession = slot.saved, slot.scene, slot.scrub
@@ -3382,14 +3473,17 @@ if commandPath then
     end
 
     -- Resume rebuilds the configured models after Pause releases the game view.
-    studioActions.character_background = function(key, mesh)
+    studioActions.character_background = function(key, mesh, wardrobe)
         local id = tonumber(key)
         assert(id and id ~= activeSlot and not parkedPreviews[id], "Invalid background character tab")
         if scenePreview or valid(previewClip) then studioActions.pause() end
         local previousId = activeSlot
         local previous = takeCharacter()
         activeSlot, parkedPreviews[previousId] = id, previous
-        local ok, failure = pcall(studioActions.load, mesh)
+        local ok, failure = pcall(function()
+            if wardrobe then studioActions.outfit_options(mesh, wardrobe) end
+            studioActions.load(mesh)
+        end)
         if ok then parkedPreviews[id] = takeCharacter()
         else pcall(closeStudio) end
         activeSlot, parkedPreviews[previousId] = previousId, nil
@@ -3762,6 +3856,7 @@ if commandPath then
             function()
                 local parked = parkedPreviews
                 parkedPreviews, activeSlot, groupSide = {}, 1, nil
+                previewWardrobes = {}
                 for _, slot in pairs(parked) do
                     local ok, failure = pcall(destroyCharacter, slot)
                     if not ok then print(prefix .. tostring(failure) .. "\n") end

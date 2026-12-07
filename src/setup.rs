@@ -50,7 +50,7 @@ impl FutureGame {
     fn name(self) -> &'static str {
         match self {
             Self::Remake => "FINAL FANTASY VII REMAKE",
-            Self::Revelations => "FINAL FANTASY VII REVELATIONS",
+            Self::Revelations => "FINAL FANTASY VII REVELATION",
         }
     }
 

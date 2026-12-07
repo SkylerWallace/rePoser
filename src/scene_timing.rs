@@ -17,7 +17,7 @@ fn int(data: &[u8], at: usize) -> Result<i32> {
     Ok(word(data, at)? as i32)
 }
 
-struct Package {
+pub(crate) struct Package {
     data: Vec<u8>,
     names: Vec<String>,
     exports: Vec<(usize, usize, usize, usize)>,
@@ -26,6 +26,10 @@ struct Package {
 impl Package {
     fn read(path: &Path) -> Result<Self> {
         let data = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Self::parse(data)
+    }
+
+    pub(crate) fn parse(data: Vec<u8>) -> Result<Self> {
         let field = |index: usize| word(&data, index * 4).map(|v| v as usize);
         let (names_at, names_size) = (field(6)?, field(7)?);
         let (table, bundles, graph, graph_size) = (field(11)?, field(12)?, field(13)?, field(14)?);
@@ -35,7 +39,7 @@ impl Package {
             || bundles + 8 > graph
             || (graph - bundles - 8) % 8 != 0
         {
-            return Err(format!("Unsupported package layout in {}", path.display()));
+            return Err("Unsupported Rebirth package layout".into());
         }
         let mut names = Vec::new();
         let mut map = bytes(&data, names_at, names_size)?;
@@ -44,7 +48,8 @@ impl Package {
             let wide = header[0] & 128 != 0;
             let size = (usize::from(header[0] & 127) * 256 + usize::from(header[1]))
                 * if wide { 2 } else { 1 };
-            let name = bytes(map, 2, size)?;
+            let offset = 2 + usize::from(wide && (map.len() ^ names_size) & 1 == 1);
+            let name = bytes(map, offset, size)?;
             names.push(if wide {
                 String::from_utf16(
                     &name
@@ -58,7 +63,7 @@ impl Package {
                     .map_err(|e| e.to_string())?
                     .to_owned()
             });
-            map = &map[size + 2..];
+            map = &map[size + offset..];
         }
         let mut exports = Vec::new();
         let mut pos = graph
@@ -93,6 +98,22 @@ impl Package {
             data,
             names,
             exports,
+        })
+    }
+
+    pub(crate) fn names(&self) -> &[String] {
+        &self.names
+    }
+
+    pub(crate) fn payloads(&self) -> impl Iterator<Item = (&str, u64, &[u8])> {
+        let table = word(&self.data, 44).expect("validated export table") as usize;
+        self.exports.iter().map(move |&(index, name, at, size)| {
+            let class = u64::from_le_bytes(
+                self.data[table + index * 72 + 32..][..8]
+                    .try_into()
+                    .unwrap(),
+            );
+            (self.names[name].as_str(), class, &self.data[at..at + size])
         })
     }
 

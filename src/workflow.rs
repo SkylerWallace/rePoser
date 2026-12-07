@@ -65,16 +65,7 @@ pub const TRACKING_MODES: [&str; 4] = ["Fixed", "Face", "Chest", "Face & chest b
 const TRACKING_KEYS: [&str; 4] = ["fixed", "face", "chest", "face_chest"];
 pub const DEFAULT_TRACKING: usize = 3;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Outfit {
-    pub path: String,
-    pub label: String,
-}
-impl std::fmt::Display for Outfit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.label)
-    }
-}
+use crate::outfits::{Choices, Outfit};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Folder {
@@ -98,7 +89,11 @@ pub enum Action {
     AddCharacterTab,
     SelectCharacterTab(u64),
     CloseCharacterTab(u64),
-    Outfit(Outfit),
+    Outfit(crate::outfits::OutfitRow),
+    OutfitVariant(String),
+    OutfitOption(String, usize),
+    ToggleOutfitOptions,
+    CloseOutfitOptions,
     ApplyMesh,
     Discover,
     SelectScene(&'static str),
@@ -151,7 +146,7 @@ pub enum JobResult {
         mesh: String,
         data: Result<String, String>,
     },
-    Meshes(usize, Result<String, String>),
+    Meshes(usize, Result<(bool, Vec<Outfit>), String>),
     Folder(Folder, Option<PathBuf>),
     Export(String, Option<PathBuf>, Result<String, String>),
 }
@@ -212,6 +207,7 @@ struct CharacterPreview {
     character: usize,
     mesh: String,
     outfits: Vec<Outfit>,
+    outfit_choices: Choices,
     model_axes: [i32; 6],
     timeline: CharacterTimeline,
     selected_pose: Option<SavedPose>,
@@ -282,6 +278,9 @@ pub struct Studio {
     active_character: usize,
     pub mesh: String,
     pub outfits: Vec<Outfit>,
+    pub outfit_options_open: bool,
+    outfit_options_supported: bool,
+    outfit_choices: Choices,
     pub active: bool,
     pub is_scene: bool,
     pub in_shot: bool,
@@ -402,6 +401,9 @@ impl Studio {
             active_character: 2,
             mesh: String::new(),
             outfits: Vec::new(),
+            outfit_options_open: false,
+            outfit_options_supported: false,
+            outfit_choices: Choices::new(),
             active: false,
             is_scene: false,
             in_shot: true,
@@ -1019,10 +1021,33 @@ impl Studio {
                 self.refresh_poses();
                 return self.discover();
             }
-            Action::Outfit(outfit) => {
-                self.mesh = outfit.path;
-                self.apply_mesh();
+            Action::Outfit(outfit) if !self.busy() => {
+                self.outfit_options_open = false;
+                if !outfit.paths.iter().any(|path| path == &self.mesh)
+                    && let Some(path) = outfit.paths.into_iter().next()
+                {
+                    self.mesh = path;
+                    self.apply_mesh();
+                }
             }
+            Action::OutfitVariant(path) if !self.busy() => {
+                if self.mesh != path && self.outfits.iter().any(|outfit| outfit.path == path) {
+                    self.mesh = path;
+                    self.apply_mesh();
+                }
+            }
+            Action::OutfitOption(id, value) if !self.busy() => {
+                if let Some(option) = self
+                    .selected_outfit()
+                    .and_then(|outfit| outfit.options.iter().find(|option| option.id == id))
+                    && value < option.choices.len().max(2)
+                {
+                    self.outfit_choices.insert((self.mesh.clone(), id), value);
+                    self.sync_outfit_options();
+                }
+            }
+            Action::ToggleOutfitOptions => self.outfit_options_open = !self.outfit_options_open,
+            Action::CloseOutfitOptions => self.outfit_options_open = false,
             Action::ApplyMesh => self.apply_mesh(),
             Action::Discover => return self.discover(),
             Action::SelectScene(scene)
@@ -1497,6 +1522,7 @@ impl Studio {
                 character: self.character,
                 mesh: std::mem::take(&mut self.mesh),
                 outfits: std::mem::take(&mut self.outfits),
+                outfit_choices: std::mem::take(&mut self.outfit_choices),
                 model_axes: std::mem::take(&mut self.model_axes),
                 timeline: CharacterTimeline {
                     scene: self.layout.selected_scene(),
@@ -1543,6 +1569,7 @@ impl Studio {
                 self.character = parked.character;
                 self.mesh = parked.mesh;
                 self.outfits = parked.outfits;
+                self.outfit_choices = parked.outfit_choices;
                 self.model_axes = parked.model_axes;
                 self.selected_pose = parked.selected_pose;
                 self.pose_editor = parked.pose_editor;
@@ -1551,6 +1578,7 @@ impl Studio {
                 parked.timeline
             };
             self.selected_character_tab = target;
+            self.outfit_options_open = false;
             self.active_character = self.character;
             self.layout.set_character(IDS[self.character]);
             self.layout.select_scene(timeline.scene);
@@ -1600,7 +1628,17 @@ impl Studio {
                 } else {
                     Self::default_mesh(parked.character)?
                 };
-                Some(format!("{} {mesh}", tab.id))
+                let args = parked
+                    .outfits
+                    .iter()
+                    .find(|outfit| outfit.path.eq_ignore_ascii_case(mesh))
+                    .filter(|outfit| self.outfit_options_supported && !outfit.options.is_empty())
+                    .map(|outfit| outfit.wardrobe_args(&parked.outfit_choices));
+                Some(if let Some(args) = args {
+                    format!("{} {args}", tab.id)
+                } else {
+                    format!("{} {mesh}", tab.id)
+                })
             })
             .collect();
         for args in pending {
@@ -1683,6 +1721,7 @@ impl Studio {
     fn stock_outfits(&mut self) {
         let id = IDS[self.character];
         self.outfits.clear();
+        self.outfit_options_open = false;
         if let Some(path) = Self::default_mesh(self.character) {
             self.add_outfit(path, "Default outfit");
             self.mesh = path.to_owned();
@@ -1702,14 +1741,43 @@ impl Studio {
                 self.add_outfit(path, label);
             }
         }
+        crate::outfits::group_stock(&mut self.outfits);
     }
 
     fn add_outfit(&mut self, path: &str, label: &str) {
-        if valid_object(path) && !self.outfits.iter().any(|outfit| outfit.path == path) {
-            self.outfits.push(Outfit {
-                path: path.into(),
-                label: label.into(),
-            });
+        if valid_object(path)
+            && !self
+                .outfits
+                .iter()
+                .any(|outfit| outfit.path.eq_ignore_ascii_case(path))
+        {
+            self.outfits.push(Outfit::plain(path, label));
+        }
+    }
+
+    pub fn selected_outfit(&self) -> Option<&Outfit> {
+        self.outfits
+            .iter()
+            .find(|outfit| outfit.path.eq_ignore_ascii_case(self.mesh.trim()))
+    }
+
+    pub fn modular_outfit_supported(&self) -> bool {
+        self.outfit_options_supported
+    }
+
+    pub fn outfit_choice(&self, option: &crate::outfits::ModularOption) -> usize {
+        option.choice(&self.mesh, &self.outfit_choices)
+    }
+
+    fn sync_outfit_options(&mut self) {
+        if self.active
+            && self.outfit_options_supported
+            && let Some(outfit) = self
+                .selected_outfit()
+                .filter(|outfit| !outfit.options.is_empty())
+        {
+            let args = outfit.wardrobe_args(&self.outfit_choices);
+            self.control("outfit_options", args);
         }
     }
 
@@ -1953,15 +2021,22 @@ impl Studio {
                     }
                 }
             }
-            JobResult::Meshes(index, Ok(data)) if index == self.character => {
-                for (path, label) in data.lines().filter_map(|line| line.split_once('\t')) {
-                    match path {
-                        "@game" if self.installed && !self.closing.is_some() => {
-                            self.control("catalog", IDS[self.character])
-                        }
-                        _ => self.add_outfit(path, label),
+            JobResult::Meshes(index, Ok((running, outfits))) if index == self.character => {
+                for outfit in outfits {
+                    if let Some(existing) = self
+                        .outfits
+                        .iter_mut()
+                        .find(|entry| entry.path.eq_ignore_ascii_case(&outfit.path))
+                    {
+                        *existing = outfit;
+                    } else {
+                        self.outfits.push(outfit);
                     }
                 }
+                if running && self.closing.is_none() {
+                    self.control("catalog", IDS[self.character]);
+                }
+                self.sync_outfit_options();
             }
             JobResult::Meshes(index, Err(error)) if index == self.character => self.notice = error,
             JobResult::Folder(folder, Some(path)) => match folder {
@@ -2388,6 +2463,8 @@ impl Studio {
                 self.bridge_ready = detail.lines().any(|line| line == "lighting_presets_v2");
                 self.editor_supported = detail.lines().any(|line| line == "pose_editor_v2");
                 self.title_menu_supported = detail.lines().any(|line| line == "title_menu_v1");
+                self.outfit_options_supported =
+                    detail.lines().any(|line| line == "outfit_options_v1");
                 self.character_tabs_supported =
                     detail.lines().any(|line| line == "character_tabs_v1");
                 if !self.bridge_ready {
@@ -2405,6 +2482,7 @@ impl Studio {
                 removed,
             } => {
                 self.finish_character_tab(target, added, removed);
+                self.sync_outfit_options();
                 if detail == "character_reloaded" && added.is_none() {
                     self.clear_pose_editor();
                     self.selected_pose = None;
@@ -2486,6 +2564,7 @@ impl Studio {
                 self.control("lighting", LIGHTING_KEYS[self.lighting]);
                 self.control("physics", on_off(self.physics));
                 self.control("wind", on_off(self.wind));
+                self.sync_outfit_options();
                 if command.action == "outfit" && std::mem::take(&mut self.restore_character_group) {
                     self.queue_background_characters();
                 }
@@ -2598,6 +2677,9 @@ impl Studio {
                 }
                 "status" | "play" | "pause" | "seek" | "model" => {
                     self.last_status = Instant::now();
+                    if command.action == "model" {
+                        self.sync_outfit_options();
+                    }
                     if command.action == "play" {
                         self.playing = true;
                     }
