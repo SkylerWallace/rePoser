@@ -342,6 +342,10 @@ impl Layout {
         self.selected = "";
     }
 
+    pub(super) fn selected_scene(&self) -> &'static str {
+        self.selected
+    }
+
     pub(super) fn select_scene(&mut self, scene: &'static str) {
         self.selected = scene;
     }
@@ -483,6 +487,7 @@ impl Layout {
         .enabled(!busy)
         .build();
         let identity = column![
+            character_tabs(ui, studio, self.width),
             row![
                 column![
                     text("Character"),
@@ -945,6 +950,171 @@ pub(super) fn visible_saved_poses<'a>(
         order.then_with(|| left.path.cmp(&right.path))
     });
     matches
+}
+
+#[derive(Clone)]
+struct CharacterTabVisual {
+    name: &'static str,
+    selected: bool,
+    show_close: bool,
+}
+
+fn character_tabs(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Message> {
+    use sk_iced::components::{TabBar, TabSizing};
+
+    let count = studio.character_tabs().len();
+    let width = TabSizing::new()
+        .reserved(2. * f32::from(PAGE_GUTTER) + 58.)
+        .width(width, count);
+    let current = studio.selected_character_tab();
+    let enabled = studio.can_change_character_tabs();
+    let mut selected_index = 0;
+    let mut strip = TabBar::new(ui.motion, move |visual, width| {
+        character_tab(ui, visual, width, None, None)
+    });
+    for (index, (id, name)) in studio.character_tabs().enumerate() {
+        let selected = current == id;
+        if selected {
+            selected_index = index;
+        }
+        let visual = CharacterTabVisual {
+            name,
+            selected,
+            show_close: count > 1,
+        };
+        let tab = character_tab(
+            ui,
+            &visual,
+            width,
+            (enabled && !selected).then_some(Action::SelectCharacterTab(id)),
+            (enabled && count > 1).then_some(Action::CloseCharacterTab(id)),
+        );
+        strip = strip.item(id, tab, visual);
+    }
+    let add = Button::custom(
+        ui.appearance,
+        ui.motion,
+        button(container(text("+").size(21)).center(28))
+            .width(28)
+            .height(28)
+            .padding(0)
+            .on_press_maybe(enabled.then_some(Message::Action(Action::AddCharacterTab)))
+            .style(move |theme, status| {
+                let tokens = ui.appearance.tokens(theme);
+                button::Style {
+                    background: (status == button::Status::Hovered).then(|| {
+                        blend(
+                            tokens.navigation_background,
+                            tokens.text,
+                            tokens.opacity_hover,
+                        )
+                        .into()
+                    }),
+                    text_color: color(if enabled {
+                        tokens.text
+                    } else {
+                        tokens.secondary
+                    }),
+                    border: iced::Border {
+                        radius: 14.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }
+            }),
+    )
+    .enabled(enabled);
+    let add: Element<'_, _> = add.into();
+    let start = selected_index as f32 * (width + 2.);
+    let tabs = strip
+        .control(Tooltip::new(ui.appearance, add, "Add character").build())
+        .overflow(
+            current,
+            start,
+            start + width + if selected_index + 1 == count { 30. } else { 0. },
+        )
+        .build();
+    container(tabs)
+        .width(Fill)
+        .padding(iced::Padding {
+            top: 2.,
+            right: 3.,
+            left: 3.,
+            ..Default::default()
+        })
+        .style(move |theme| {
+            let tokens = ui.appearance.tokens(theme);
+            tokens
+                .visual
+                .tab_bar
+                .unwrap_or_default()
+                .container_style(tokens.surface())
+        })
+        .into()
+}
+
+fn character_tab(
+    ui: UiContext,
+    visual: &CharacterTabVisual,
+    width: f32,
+    select: Option<Action>,
+    close: Option<Action>,
+) -> Element<'static, Message> {
+    use sk_iced::components::TabSurface;
+
+    let selected = visual.selected;
+    let title_width = width - if visual.show_close { 28. } else { 0. };
+    let title = Button::custom(
+        ui.appearance,
+        ui.motion,
+        button(container(list_text(visual.name)).clip(true))
+            .width(title_width)
+            .height(30)
+            .padding([5, 10])
+            .on_press_maybe(select.map(Message::Action))
+            .style(move |theme, _| {
+                let tokens = ui.appearance.tokens(theme);
+                button::Style {
+                    text_color: color(if selected {
+                        tokens.text
+                    } else {
+                        tokens.secondary
+                    }),
+                    ..Default::default()
+                }
+            }),
+    );
+    let title: Element<'_, _> = title.into();
+    let content = if visual.show_close {
+        let enabled = close.is_some();
+        let close = Button::custom(
+            ui.appearance,
+            ui.motion,
+            button(text("×").size(16))
+                .width(28)
+                .height(30)
+                .on_press_maybe(close.map(Message::Action))
+                .style(move |theme, status| {
+                    let tokens = ui.appearance.tokens(theme);
+                    let mut style = tokens.toggle_button(false)(theme, status);
+                    style.border.width = 0.;
+                    if !matches!(status, button::Status::Hovered | button::Status::Pressed) {
+                        style.background = None;
+                    }
+                    style
+                }),
+        )
+        .enabled(enabled);
+        let close: Element<'_, _> = close.into();
+        Tab::parts(
+            title,
+            Tooltip::new(ui.appearance, close, "Remove character").build(),
+        )
+        .build()
+    } else {
+        title
+    };
+    TabSurface::new(ui.appearance, content, selected).build()
 }
 
 fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Element<'a, Message> {
@@ -2164,7 +2334,10 @@ fn activity_header<'a>(
     .spacing(12)
     .align_y(iced::Alignment::Center);
     container(column![status, track].spacing(5))
-        .padding([6, PAGE_GUTTER])
+        .padding(iced::Padding {
+            bottom: 6.,
+            ..iced::Padding::from(PAGE_GUTTER)
+        })
         .width(Fill)
         .into()
 }

@@ -6,7 +6,8 @@ local studioFace
 local snapshotPortraitHeight
 local stagedPreview = false
 local studioPlacement = "stage"
-local previewElevation, previewGroundOffset = 0, 0
+local previewElevation, previewGroundOffset, previewOffset = 0, 0, 0
+local previewNeedsStageAnchor = false
 local previewGeneration = 0
 local prefix = "[retroFITS portrait] "
 
@@ -63,6 +64,7 @@ local function clearPreview(retire)
     previewPoseComponent = nil
     snapshotPortraitHeight = nil
     stagedPreview = false
+    previewOffset, previewNeedsStageAnchor = 0, false
     local function destroy()
         if valid(faceActor) then faceActor:K2_DestroyActor() end
         if valid(bodyActor) then bodyActor:K2_DestroyActor() end
@@ -228,6 +230,7 @@ local function spawnPreview(args, staticPose, studio)
     previewClip = animation
     stagedPreview = args[6] == "stage"
     previewElevation, previewGroundOffset = elevation, groundOffset
+    previewNeedsStageAnchor = studio == true
     if staticPose then return end
     print(prefix .. string.format("Preview posed at %.3f seconds\n", seconds))
     local generation = previewGeneration
@@ -568,7 +571,7 @@ local function captureMainView(args, holdView)
             local view = studioCamera
             closeStudioCamera = nil
             studioCamera = nil
-            for _, field in ipairs({"restoreScreenshotUi", "restoreScreenshotQuality", "stopFrameTimer"}) do
+            for _, field in ipairs({"restoreScreenshotUi", "restoreScreenshotQuality", "restoreCharacterCapture", "stopFrameTimer"}) do
                 if view and view[field] then
                     local ok, failure = pcall(view[field])
                     if not ok or failure then
@@ -1849,6 +1852,7 @@ if commandPath then
                 "lighting_presets_v1", "lighting_presets_v2",
                 "pose_editor_v2",
                 "title_menu_v1",
+                "character_tabs_v1",
             }
         end
         assert(character and character:match("^PC%d%d%d%d$"), "Select a character")
@@ -2024,9 +2028,70 @@ if commandPath then
     }
     studioLightPresets.gold_bright = studioLightPresets.gold
 
+    local parkedPreviews = {}
+    local activeSlot = 1
+    local groupSide
+    local characterSpacing = 155
+
+    local function arrangeCharacters(view)
+        if not next(parkedPreviews) and previewOffset == 0 then return 1 end
+        local actors = {}
+        if valid(preview) then actors[1] = {id = activeSlot, actor = preview, offset = previewOffset} end
+        for id, slot in pairs(parkedPreviews) do
+            if valid(slot.actor) then
+                actors[#actors + 1] = {id = id, actor = slot.actor, offset = slot.offset}
+            end
+        end
+        table.sort(actors, function(left, right) return left.id < right.id end)
+        if #actors > 1 and not groupSide then
+            local yaw = math.rad(view.baseHeading or view.heading)
+            groupSide = {X = -math.sin(yaw), Y = math.cos(yaw)}
+        end
+        if groupSide and previewNeedsStageAnchor then
+            for _, item in ipairs(actors) do
+                if item.id ~= activeSlot then
+                    local slot = parkedPreviews[item.id]
+                    local position = item.actor:K2_GetActorLocation()
+                    local transform = slot.settings and slot.settings.model or zeroModelTransform
+                    local own = view.modelTransform or zeroModelTransform
+                    if preview:K2_TeleportTo({
+                        X = position.X - groupSide.X * item.offset - transform.x + own.x,
+                        Y = position.Y - groupSide.Y * item.offset - transform.y + own.y,
+                        Z = position.Z - slot.elevation + previewElevation - transform.z + own.z,
+                    }, preview:K2_GetActorRotation()) then
+                        previewOffset, previewNeedsStageAnchor = 0, false
+                        for _, active in ipairs(actors) do
+                            if active.id == activeSlot then active.offset = 0; break end
+                        end
+                    end
+                    break
+                end
+            end
+        end
+        for index, item in ipairs(actors) do
+            local offset = (index - (#actors + 1) / 2) * characterSpacing
+            local delta = offset - item.offset
+            if delta ~= 0 and groupSide then
+                local position = item.actor:K2_GetActorLocation()
+                local moved = item.actor:K2_TeleportTo({
+                    X = position.X + groupSide.X * delta,
+                    Y = position.Y + groupSide.Y * delta, Z = position.Z,
+                }, item.actor:K2_GetActorRotation())
+                if moved then
+                    if item.id == activeSlot then previewOffset = offset
+                    else parkedPreviews[item.id].offset = offset end
+                end
+            end
+        end
+        if #actors <= 1 then groupSide = nil end
+        return #actors
+    end
+
     local function updateStudioCamera()
         local view = studioCamera
         assert(view and valid(view.actor) and valid(preview), "Preview camera is unavailable")
+        local count = arrangeCharacters(view)
+        local group = count > 1 and not view.soloCapture
         local mesh = valid(previewPoseComponent) and previewPoseComponent or preview.SkeletalMeshComponent
         local aim = preview:K2_GetActorLocation()
         local x, y, z = aim.X, aim.Y, aim.Z + 85
@@ -2078,7 +2143,7 @@ if commandPath then
         local lightX, lightY, lightZ = x, y, z
         local frame = studioFraming
         local style
-        if frame.portrait and head then
+        if frame.portrait and head and not group then
             local character = frame.character or mesh.SkeletalMesh:GetFullName():match("PC%d%d%d%d")
             style = portraitStyles[character] or defaultPortraitStyle
         end
@@ -2092,6 +2157,14 @@ if commandPath then
         local tanHalfFov = style and math.tan(math.rad(view.actor.CameraComponent.FieldOfView / 2))
         -- Use the default lens for distance so the FOV slider can zoom the portrait.
         local automaticDistance = style and style.width / (2 * math.tan(math.rad(45 / 2)) * frame.width) or 380
+        if group and groupSide then
+            x, y = x - groupSide.X * previewOffset, y - groupSide.Y * previewOffset
+            lightX, lightY = x, y
+            local halfSpan = (count - 1) * characterSpacing / 2 + 115
+            local lens = math.tan(math.rad(view.actor.CameraComponent.FieldOfView / 2))
+            local availableWidth = frame.portrait and frame.width or 1
+            automaticDistance = math.max(automaticDistance, halfSpan / (lens * availableWidth) + 80)
+        end
         local distance = math.max(80, (view.manualDistance or automaticDistance) + (offsets and offsets.y or 0))
         if style then
             local viewportWidth = 2 * distance * tanHalfFov
@@ -2578,6 +2651,16 @@ if commandPath then
                     }, preview:K2_GetActorRotation()), "Could not move the preview to that location")
                     previewElevation = elevation
                     updateStudioCamera()
+                end
+            end
+            for _, slot in pairs(parkedPreviews) do
+                local elevation = mode == "stage" and 12000 or slot.ground
+                if valid(slot.actor) and elevation ~= slot.elevation then
+                    local position = slot.actor:K2_GetActorLocation()
+                    if slot.actor:K2_TeleportTo({X = position.X, Y = position.Y,
+                        Z = position.Z + elevation - slot.elevation}, slot.actor:K2_GetActorRotation()) then
+                        slot.elevation = elevation
+                    end
                 end
             end
             studioPlacement = mode
@@ -3127,7 +3210,12 @@ if commandPath then
         savedPose.editor = true
         return {"started"}
     end
-    studioActions.outfit = function(path)
+    studioActions.outfit = function(path, slot)
+        if slot then
+            local id = tonumber(slot)
+            assert(id and (id == activeSlot or not next(parkedPreviews)), "Invalid active character tab")
+            activeSlot = id
+        end
         return studioActions.load(path)
     end
     studioActions.model = function(path)
@@ -3185,6 +3273,131 @@ if commandPath then
         if rate ~= 0 then controlPreviewClip({"play"}, rate) end
         return studioActions.status()
     end
+    local function takeCharacter()
+        local view = studioCamera
+        local slot = {
+            actor = preview, clip = previewClip, pose = previewPoseComponent, face = studioFace,
+            height = snapshotPortraitHeight, staged = stagedPreview, offset = previewOffset,
+            elevation = previewElevation, ground = previewGroundOffset,
+            saved = savedPose, scene = scenePreview, scrub = scrubSession,
+            settings = studioViewAdjustments(view),
+            rotation = view and view.originalModelRotation, path = view and view.modelPath,
+            heading = view and view.baseHeading, gloves = view and view.gloves,
+            physics = view and view.physics, physicsEnabled = view and view.physicsEnabled,
+        }
+        if closeStudioCamera then closeStudioCamera() end
+        preview, previewClip, previewPoseComponent, studioFace = nil, nil, nil, nil
+        savedPose, scenePreview, scrubSession = nil, nil, nil
+        previewOffset, previewNeedsStageAnchor = 0, false
+        return slot
+    end
+
+    local function putCharacter(slot)
+        preview, previewClip, previewPoseComponent, studioFace = slot.actor, slot.clip, slot.pose, slot.face
+        snapshotPortraitHeight, stagedPreview, previewOffset = slot.height, slot.staged, slot.offset
+        previewElevation, previewGroundOffset = slot.elevation, slot.ground
+        savedPose, scenePreview, scrubSession = slot.saved, slot.scene, slot.scrub
+        assert(valid(preview), "The character is no longer available in this scene")
+        captureMainView({tostring(studioFov), "1", "1", "soft", "1"}, true)
+        local view = studioCamera
+        view.modelPath, view.baseHeading, view.gloves = slot.path, slot.heading, slot.gloves
+        view.originalModelRotation = slot.rotation
+        view.modelTransform = slot.settings and slot.settings.model
+        view.physics, view.physicsEnabled = slot.physics, slot.physicsEnabled
+        view.physicsPending = studioPhysicsRequested and not view.physicsEnabled and not valid(previewPoseComponent)
+        applyStudioViewAdjustments(view, slot.settings)
+        if not studioPhysicsRequested and view.physicsEnabled then setStudioPhysics(false) end
+        setStudioLighting(studioLighting)
+        startStudioUpdates()
+    end
+
+    local function destroyCharacter(slot)
+        if not slot then return end
+        if valid(slot.physics) then
+            pcall(function() slot.physics:SQEX_Bonamik_SetEnable(false) end)
+            pcall(function() slot.physics:SetComponentTickEnabled(false) end)
+        end
+        local body, face = slot.actor, slot.face and slot.face.actor
+        for _, actor in pairs({body = body, face = face}) do
+            if valid(actor) then
+                actor:SetActorHiddenInGame(true)
+                actor.SkeletalMeshComponent:SetComponentTickEnabled(false)
+            end
+        end
+        ExecuteWithDelay(150, function()
+            ExecuteInGameThread(function()
+                if valid(face) then face:K2_DestroyActor() end
+                if valid(body) then body:K2_DestroyActor() end
+            end)
+        end)
+        if slot.saved then
+            os.remove(slot.saved.path)
+            os.remove(slot.saved.path .. ".metadata.tsv")
+        end
+    end
+
+    local function refreshCharacterCamera()
+        if studioCamera and valid(preview) then updateStudioCamera() end
+    end
+
+    studioActions.character_tab = function(key, mesh, remove)
+        local id, removeId = tonumber(key), tonumber(remove)
+        assert(id and id >= 1 and id % 1 == 0 and id ~= removeId, "Invalid character tab")
+        local reloaded = false
+        if id ~= activeSlot then
+            assert(valid(preview) and studioCamera, "Load a preview first")
+            if scenePreview or valid(previewClip) then studioActions.pause() end
+            local previousId = activeSlot
+            local previous = takeCharacter()
+            local target = parkedPreviews[id]
+            if target and not valid(target.actor) then
+                destroyCharacter(target)
+                target = nil
+            end
+            parkedPreviews[id], parkedPreviews[previousId], activeSlot = nil, previous, id
+            local ok, failure = pcall(function()
+                if target then putCharacter(target)
+                else studioActions.load(mesh); reloaded = true end
+            end)
+            if not ok then
+                if target then
+                    if closeStudioCamera then pcall(closeStudioCamera) end
+                    parkedPreviews[id] = target
+                else
+                    pcall(closeStudio)
+                end
+                activeSlot, parkedPreviews[previousId] = previousId, nil
+                putCharacter(previous)
+                error(failure, 0)
+            end
+        end
+        if removeId then
+            local removed = parkedPreviews[removeId]
+            parkedPreviews[removeId] = nil
+            destroyCharacter(removed)
+        end
+        refreshCharacterCamera()
+        if reloaded then return {"character_reloaded"} end
+        return scenePreview and sceneReply() or {}
+    end
+
+    -- Resume rebuilds the configured models after Pause releases the game view.
+    studioActions.character_background = function(key, mesh)
+        local id = tonumber(key)
+        assert(id and id ~= activeSlot and not parkedPreviews[id], "Invalid background character tab")
+        if scenePreview or valid(previewClip) then studioActions.pause() end
+        local previousId = activeSlot
+        local previous = takeCharacter()
+        activeSlot, parkedPreviews[previousId] = id, previous
+        local ok, failure = pcall(studioActions.load, mesh)
+        if ok then parkedPreviews[id] = takeCharacter()
+        else pcall(closeStudio) end
+        activeSlot, parkedPreviews[previousId] = previousId, nil
+        putCharacter(previous)
+        if not ok then error(failure, 0) end
+        return {}
+    end
+
     studioActions.pose_thumbnail = function(dimensions, id)
         assert(id and id:match("^%d+$"), "Invalid thumbnail request ID")
         local width, height = (dimensions or ""):match("^(%d+),(%d+)$")
@@ -3269,6 +3482,15 @@ if commandPath then
             if clothingOnly then hideSilhouette() end
             capture:ShowOnlyComponent(mesh)
             if valid(view.gloves) then capture:ShowOnlyComponent(view.gloves) end
+            if not view.soloCapture and not clothingOnly and not silhouette then
+                for _, slot in pairs(parkedPreviews) do
+                    if valid(slot.actor) and not slot.actor.bHidden then
+                        local component = valid(slot.pose) and slot.pose or slot.actor.SkeletalMeshComponent
+                        if valid(component) then capture:ShowOnlyComponent(component) end
+                        if valid(slot.gloves) then capture:ShowOnlyComponent(slot.gloves) end
+                    end
+                end
+            end
             local target = rendering:CreateRenderTarget2D(world, width, height, 6,
                 {R = 0, G = 0, B = 0, A = 1}, false)
             assert(valid(target), "Could not allocate the floating-point depth target")
@@ -3407,6 +3629,9 @@ if commandPath then
     studioActions.screenshot_done = function(id)
         local view = studioCamera
         if view and id == view.uiShotId and view.restoreScreenshotUi then view.restoreScreenshotUi() end
+        if view and id == view.characterShotId and view.restoreCharacterCapture then
+            view.restoreCharacterCapture()
+        end
         if view and id == view.qualityShotId then
             local failure = view.restoreScreenshotQuality()
             assert(not failure, failure)
@@ -3534,6 +3759,14 @@ if commandPath then
             studioActions.close,
             resumeStudioScene,
             discardSavedPose,
+            function()
+                local parked = parkedPreviews
+                parkedPreviews, activeSlot, groupSide = {}, 1, nil
+                for _, slot in pairs(parked) do
+                    local ok, failure = pcall(destroyCharacter, slot)
+                    if not ok then print(prefix .. tostring(failure) .. "\n") end
+                end
+            end,
         }) do
             local ok, failure = pcall(cleanup)
             if not ok then problems[#problems + 1] = tostring(failure) end
@@ -3618,6 +3851,7 @@ if commandPath then
         local scale = tonumber(flags:match("^%d+"))
         local highScale = flags:find(":max", 1, true)
         local hideUi = not flags:find(":show", 1, true)
+        local solo = flags:find(":solo", 1, true) and next(parkedPreviews) ~= nil
         assert(scale == 1 or scale == 2 or scale == 4, "Screenshot scale must be 1, 2, or 4")
         assert(studioCamera and valid(preview), "Load a preview first")
         if scenePreview or valid(previewClip) then studioActions.pause() end
@@ -3668,6 +3902,35 @@ if commandPath then
             end
             print(prefix .. string.format("Studio %dx screenshot requested\n", scale))
         end
+        local function reportCaptureFailure(reason)
+            if view.restoreCharacterCapture then view.restoreCharacterCapture() end
+            local file = io.open(poseDirectory .. "/studio-quality-" .. id .. ".error", "w")
+            if file then file:write(tostring(reason)); file:close() end
+        end
+        if solo then
+            assert(id and id:match("^%d+$"), "Invalid single-character capture request")
+            local hidden = {}
+            local function restore()
+                view.soloCapture, view.characterShotId, view.restoreCharacterCapture = nil, nil, nil
+                view.screenshotPending = view.restoreScreenshotUi ~= nil or view.restoreScreenshotQuality ~= nil or nil
+                for _, actor in ipairs(hidden) do
+                    if valid(actor) then actor:SetActorHiddenInGame(false) end
+                end
+                if studioCamera == view then updateStudioCamera() end
+            end
+            view.soloCapture, view.characterShotId, view.restoreCharacterCapture = true, id, restore
+            view.screenshotPending = true
+            local ok, failure = pcall(function()
+                for _, slot in pairs(parkedPreviews) do
+                    if valid(slot.actor) and not slot.actor.bHidden then
+                        hidden[#hidden + 1] = slot.actor
+                        slot.actor:SetActorHiddenInGame(true)
+                    end
+                end
+                updateStudioCamera()
+            end)
+            if not ok then restore(); error(failure, 0) end
+        end
         if highScale then
             assert(id and id:match("^%d+$"), "Invalid Max settings capture request")
             local restore = startMaxScreenshotQuality(view, system, world, controller, id)
@@ -3679,12 +3942,19 @@ if commandPath then
                     if not ok then
                         local message = restore() or tostring(failure)
                         print(prefix .. message .. "\n")
-                        local file = io.open(poseDirectory .. "/studio-quality-" .. id .. ".error", "w")
-                        if file then file:write(message); file:close() end
+                        reportCaptureFailure(message)
                     end
                 end)
             end)
             ExecuteWithDelay(12000, function() ExecuteInGameThread(restore) end)
+        elseif solo then
+            ExecuteWithDelay(100, function()
+                ExecuteInGameThread(function()
+                    if studioCamera ~= view or view.characterShotId ~= id then return end
+                    local ok, failure = pcall(capture)
+                    if not ok then reportCaptureFailure(failure) end
+                end)
+            end)
         else capture() end
         return scenePreview and sceneReply() or {}
     end

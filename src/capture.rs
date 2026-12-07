@@ -22,7 +22,6 @@ pub struct Capture {
     pub portrait: bool,
     pub transparent: bool,
     pub shop: bool,
-    pub max: bool,
 }
 
 impl Desktop {
@@ -42,9 +41,7 @@ impl Desktop {
             let until = Instant::now() + Duration::from_secs(45);
             let since = UNIX_EPOCH + Duration::from_millis(capture.started as u64);
             while Instant::now() < until {
-                if capture.max
-                    && let Ok(error) = fs::read_to_string(&quality)
-                {
+                if let Ok(error) = fs::read_to_string(&quality) {
                     return Err(error);
                 }
                 let status = if capture.transparent {
@@ -393,7 +390,6 @@ mod tests {
             portrait: false,
             transparent: true,
             shop: false,
-            max: false,
         };
         save(&source, &depth, None, &target, &capture, false).unwrap();
         let png = image::open(&target).unwrap().into_rgba8();

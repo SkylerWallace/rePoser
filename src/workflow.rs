@@ -95,6 +95,9 @@ pub enum SavedNavigation {
 #[derive(Debug, Clone)]
 pub enum Action {
     Character(usize),
+    AddCharacterTab,
+    SelectCharacterTab(u64),
+    CloseCharacterTab(u64),
     Outfit(Outfit),
     ApplyMesh,
     Discover,
@@ -157,6 +160,12 @@ enum Effect {
     None,
     Scene(String),
     Outfit,
+    CharacterTab {
+        target: u64,
+        added: Option<usize>,
+        removed: Option<u64>,
+    },
+    BackgroundCharacter,
     CheckBridge,
     Saved(PathBuf, bool),
     EditorSample,
@@ -194,10 +203,45 @@ struct ThumbnailBatch {
     first_error: Option<String>,
 }
 
+struct CharacterTab {
+    id: u64,
+    parked: Option<CharacterPreview>,
+}
+
+struct CharacterPreview {
+    character: usize,
+    mesh: String,
+    outfits: Vec<Outfit>,
+    model_axes: [i32; 6],
+    timeline: CharacterTimeline,
+    selected_pose: Option<SavedPose>,
+    pose_editor: Option<PoseEditor>,
+    editor_applied: bool,
+    editor_sample_attempted: bool,
+}
+
+#[derive(Default)]
+struct CharacterTimeline {
+    scene: &'static str,
+    session: Option<String>,
+    is_scene: bool,
+    in_shot: bool,
+    duration: u32,
+    position: u32,
+    original: Option<u32>,
+    jumps: Vec<u32>,
+    full_scene: bool,
+}
+
 pub struct Studio {
     bridge: Bridge,
     bridge_ready: bool,
     title_menu_supported: bool,
+    character_tabs_supported: bool,
+    character_tabs: Vec<CharacterTab>,
+    selected_character_tab: u64,
+    next_character_tab: u64,
+    restore_character_group: bool,
     pub hide_title_menu: bool,
     title_menu_renewal: Instant,
     pending_thumbnail: Option<(PathBuf, Option<Instant>)>,
@@ -310,6 +354,14 @@ impl Studio {
             bridge,
             bridge_ready: false,
             title_menu_supported: false,
+            character_tabs_supported: false,
+            character_tabs: vec![CharacterTab {
+                id: 1,
+                parked: None,
+            }],
+            selected_character_tab: 1,
+            next_character_tab: 2,
+            restore_character_group: false,
             hide_title_menu: false,
             title_menu_renewal: Instant::now(),
             pending_thumbnail: None,
@@ -806,7 +858,8 @@ impl Studio {
             .find_map(|command| match &command.effect {
                 Effect::CheckBridge => Some("Connecting to Rebirth…"),
                 Effect::Scene(_) => Some("Loading cutscene and animations…"),
-                Effect::Outfit => Some("Loading character model…"),
+                Effect::Outfit | Effect::BackgroundCharacter => Some("Loading character model…"),
+                Effect::CharacterTab { .. } => Some("Switching character…"),
                 Effect::Saved(..) => Some("Loading saved pose…"),
                 Effect::EditorSample => Some("Reading preview bones…"),
                 Effect::Save(..) => Some("Saving pose…"),
@@ -904,6 +957,7 @@ impl Studio {
             Message::ToggleStudioPause if !self.busy_except_pose_updates() => {
                 if self.paused && self.check_mesh() {
                     self.paused = false;
+                    self.restore_character_group = self.character_tabs.len() > 1;
                     self.open_outfit();
                 } else if !self.paused && self.active {
                     self.paused = true;
@@ -937,6 +991,24 @@ impl Studio {
 
     fn action(&mut self, action: Action) -> Task<Message> {
         match action {
+            Action::AddCharacterTab => self.change_character_tab(None, None),
+            Action::SelectCharacterTab(id) => self.change_character_tab(Some(id), None),
+            Action::CloseCharacterTab(id) if self.character_tabs.len() > 1 => {
+                let Some(index) = self.character_tabs.iter().position(|tab| tab.id == id) else {
+                    return Task::none();
+                };
+                let neighbor = if index + 1 == self.character_tabs.len() {
+                    index - 1
+                } else {
+                    index + 1
+                };
+                let target = if id == self.selected_character_tab {
+                    self.character_tabs[neighbor].id
+                } else {
+                    self.selected_character_tab
+                };
+                self.change_character_tab(Some(target), Some(id));
+            }
             Action::Character(index) if index < IDS.len() && !self.busy() => {
                 self.clear_pose_editor();
                 self.character = index;
@@ -1319,6 +1391,239 @@ impl Studio {
         }
     }
 
+    fn default_mesh(character: usize) -> Option<&'static str> {
+        include_str!("../data/character-meshes.tsv")
+            .lines()
+            .filter_map(|row| row.split_once('\t'))
+            .find_map(|(owner, path)| (owner == IDS[character]).then_some(path))
+    }
+
+    pub fn character_tabs(&self) -> impl ExactSizeIterator<Item = (u64, &'static str)> + '_ {
+        self.character_tabs.iter().map(|tab| {
+            let character = tab
+                .parked
+                .as_ref()
+                .map_or(self.character, |parked| parked.character);
+            (tab.id, CHARACTERS[character])
+        })
+    }
+
+    pub fn selected_character_tab(&self) -> u64 {
+        self.selected_character_tab
+    }
+
+    pub fn can_change_character_tabs(&self) -> bool {
+        self.character_tabs_supported
+            && self.active
+            && !self.paused
+            && !self.auto_outfit
+            && !self.busy()
+            && self.pose_menu.dialog.is_none()
+    }
+
+    fn change_character_tab(&mut self, target: Option<u64>, removed: Option<u64>) {
+        if !self.can_change_character_tabs() {
+            if !self.character_tabs_supported && self.bridge_ready {
+                self.notice = "Restart Rebirth to load the bridge with character tabs.".into();
+            }
+            return;
+        }
+        let (target, added) = if let Some(target) = target {
+            if !self.character_tabs.iter().any(|tab| tab.id == target)
+                || (target == self.selected_character_tab && removed.is_none())
+            {
+                return;
+            }
+            (target, None)
+        } else {
+            let Some(character) = (0..CHARACTERS.len())
+                .filter(|&index| Self::default_mesh(index).is_some())
+                .min_by_key(|&index| {
+                    self.character_tabs
+                        .iter()
+                        .filter(|tab| {
+                            tab.parked
+                                .as_ref()
+                                .map_or(self.character, |parked| parked.character)
+                                == index
+                        })
+                        .count()
+                })
+            else {
+                return;
+            };
+            let target = self.next_character_tab;
+            self.next_character_tab += 1;
+            (target, Some(character))
+        };
+        let mesh = added
+            .and_then(Self::default_mesh)
+            .or_else(|| {
+                self.character_tabs
+                    .iter()
+                    .find(|tab| tab.id == target)
+                    .and_then(|tab| tab.parked.as_ref())
+                    .and_then(|parked| {
+                        let path = parked.mesh.trim();
+                        if valid_object(path) {
+                            Some(path)
+                        } else {
+                            Self::default_mesh(parked.character)
+                        }
+                    })
+            })
+            .filter(|mesh| valid_object(mesh))
+            .unwrap_or("-");
+        let args = format!("{target} {mesh} {}", removed.unwrap_or_default());
+
+        self.finish_seek();
+        if self.playing && target != self.selected_character_tab {
+            self.control("pause", "");
+        }
+        self.enqueue(
+            "character_tab",
+            args,
+            Effect::CharacterTab {
+                target,
+                added,
+                removed,
+            },
+        );
+    }
+
+    fn finish_character_tab(&mut self, target: u64, added: Option<usize>, removed: Option<u64>) {
+        if target != self.selected_character_tab {
+            let parked = CharacterPreview {
+                character: self.character,
+                mesh: std::mem::take(&mut self.mesh),
+                outfits: std::mem::take(&mut self.outfits),
+                model_axes: std::mem::take(&mut self.model_axes),
+                timeline: CharacterTimeline {
+                    scene: self.layout.selected_scene(),
+                    session: self.session.take(),
+                    is_scene: self.is_scene,
+                    in_shot: self.in_shot,
+                    duration: self.duration,
+                    position: self.position,
+                    original: self.original,
+                    jumps: std::mem::take(&mut self.jumps),
+                    full_scene: self.full_scene,
+                },
+                selected_pose: self.selected_pose.take(),
+                pose_editor: self.pose_editor.take(),
+                editor_applied: self.editor_applied,
+                editor_sample_attempted: self.editor_sample_attempted,
+            };
+            if let Some(tab) = self
+                .character_tabs
+                .iter_mut()
+                .find(|tab| tab.id == self.selected_character_tab)
+            {
+                tab.parked = Some(parked);
+            }
+            let timeline = if let Some(character) = added {
+                self.character_tabs.push(CharacterTab {
+                    id: target,
+                    parked: None,
+                });
+                self.character = character;
+                self.stock_outfits();
+                self.clear_pose_editor();
+                CharacterTimeline {
+                    in_shot: true,
+                    ..Default::default()
+                }
+            } else {
+                let tab = self
+                    .character_tabs
+                    .iter_mut()
+                    .find(|tab| tab.id == target)
+                    .expect("existing character tab");
+                let parked = tab.parked.take().expect("inactive character state");
+                self.character = parked.character;
+                self.mesh = parked.mesh;
+                self.outfits = parked.outfits;
+                self.model_axes = parked.model_axes;
+                self.selected_pose = parked.selected_pose;
+                self.pose_editor = parked.pose_editor;
+                self.editor_applied = parked.editor_applied;
+                self.editor_sample_attempted = parked.editor_sample_attempted;
+                parked.timeline
+            };
+            self.selected_character_tab = target;
+            self.active_character = self.character;
+            self.layout.set_character(IDS[self.character]);
+            self.layout.select_scene(timeline.scene);
+            self.session = timeline.session;
+            self.is_scene = timeline.is_scene;
+            self.in_shot = timeline.in_shot;
+            self.duration = timeline.duration;
+            self.position = timeline.position;
+            self.original = timeline.original;
+            self.jumps = timeline.jumps;
+            self.full_scene = timeline.full_scene;
+            self.playing = false;
+            self.position_sampled_at = Instant::now();
+            self.camera_keys_held = 0;
+            self.camera_remainder = [0.; 6];
+            // Camera controls describe the current view. Model controls belong to the tab.
+            self.control(
+                "view",
+                format!(
+                    "{},{},{}",
+                    self.axes.map(|value| value.to_string()).join(","),
+                    self.camera_look[0].round(),
+                    self.camera_look[1].round()
+                ),
+            );
+            self.axis_text = self.slider_axes().map(|value| value.to_string());
+            self.framing.clear();
+            self.pose_menu.selected.clear();
+            self.pose_menu.anchor = None;
+            self.refresh_poses();
+        }
+        if let Some(id) = removed {
+            self.character_tabs.retain(|tab| tab.id != id);
+        }
+        self.notice = format!("{} model ready.", CHARACTERS[self.character]);
+    }
+
+    fn queue_background_characters(&mut self) {
+        let pending: Vec<_> = self
+            .character_tabs
+            .iter()
+            .filter_map(|tab| {
+                let parked = tab.parked.as_ref()?;
+                let mesh = parked.mesh.trim();
+                let mesh = if valid_object(mesh) {
+                    mesh
+                } else {
+                    Self::default_mesh(parked.character)?
+                };
+                Some(format!("{} {mesh}", tab.id))
+            })
+            .collect();
+        for args in pending {
+            self.enqueue("character_background", args, Effect::BackgroundCharacter);
+        }
+    }
+
+    fn clear_parked_poses(&mut self) {
+        for tab in &mut self.character_tabs {
+            if let Some(parked) = &mut tab.parked {
+                parked.timeline = CharacterTimeline {
+                    in_shot: true,
+                    ..Default::default()
+                };
+                parked.selected_pose = None;
+                parked.pose_editor = None;
+                parked.editor_applied = false;
+                parked.editor_sample_attempted = false;
+                parked.model_axes = [0; 6];
+            }
+        }
+    }
+
     fn apply_mesh(&mut self) {
         if self.paused || !self.installed || self.busy() || !self.check_mesh() {
             return;
@@ -1335,7 +1640,13 @@ impl Studio {
         self.auto_outfit = false;
         self.active_character = self.character;
         self.finish_seek();
-        self.enqueue("outfit", self.mesh.trim().to_owned(), Effect::Outfit);
+        let mesh = self.mesh.trim();
+        let args = if self.character_tabs_supported {
+            format!("{mesh} {}", self.selected_character_tab)
+        } else {
+            mesh.to_owned()
+        };
+        self.enqueue("outfit", args, Effect::Outfit);
     }
 
     fn seek(&mut self, value: u32) {
@@ -1372,11 +1683,7 @@ impl Studio {
     fn stock_outfits(&mut self) {
         let id = IDS[self.character];
         self.outfits.clear();
-        if let Some((_, path)) = include_str!("../data/character-meshes.tsv")
-            .lines()
-            .filter_map(|row| row.split_once('\t'))
-            .find(|(owner, _)| *owner == id)
-        {
+        if let Some(path) = Self::default_mesh(self.character) {
             self.add_outfit(path, "Default outfit");
             self.mesh = path.to_owned();
         } else {
@@ -1486,7 +1793,14 @@ impl Studio {
         };
         self.enqueue(
             "screenshot",
-            format!("1 {width},{height}"),
+            format!(
+                "1{} {width},{height}",
+                if self.character_tabs.len() > 1 {
+                    ":solo"
+                } else {
+                    ""
+                }
+            ),
             Effect::Screenshot(capture, Some(target)),
         );
     }
@@ -1761,13 +2075,17 @@ impl Studio {
             portrait: self.portrait,
             transparent,
             shop: self.shop_portrait,
-            max: self.max_quality,
             started: 0,
         };
         let flags = format!(
-            "{}{}",
+            "{}{}{}",
             self.scale,
-            if self.max_quality { ":max" } else { "" }
+            if self.max_quality { ":max" } else { "" },
+            if self.shop_portrait && self.character_tabs.len() > 1 {
+                ":solo"
+            } else {
+                ""
+            },
         );
         let viewport = if self.shop_portrait {
             format!("{w},{h}:silhouette")
@@ -2054,6 +2372,7 @@ impl Studio {
                         }
                     }
                     Effect::Close => {
+                        self.clear_parked_poses();
                         self.reset_preview();
                         if let Some(window) = self.closing.take() {
                             return window::close(window);
@@ -2069,6 +2388,8 @@ impl Studio {
                 self.bridge_ready = detail.lines().any(|line| line == "lighting_presets_v2");
                 self.editor_supported = detail.lines().any(|line| line == "pose_editor_v2");
                 self.title_menu_supported = detail.lines().any(|line| line == "title_menu_v1");
+                self.character_tabs_supported =
+                    detail.lines().any(|line| line == "character_tabs_v1");
                 if !self.bridge_ready {
                     self.thumbnail_batch = None;
                     self.queue.clear();
@@ -2078,6 +2399,35 @@ impl Studio {
                     }
                 }
             }
+            Effect::CharacterTab {
+                target,
+                added,
+                removed,
+            } => {
+                self.finish_character_tab(target, added, removed);
+                if detail == "character_reloaded" && added.is_none() {
+                    self.clear_pose_editor();
+                    self.selected_pose = None;
+                    self.layout.select_scene("");
+                    self.session = None;
+                    self.is_scene = false;
+                    self.in_shot = true;
+                    self.duration = 0;
+                    self.position = 0;
+                    self.original = None;
+                    self.jumps.clear();
+                    self.full_scene = false;
+                    self.model_axes = [0; 6];
+                    self.axis_text = self.slider_axes().map(|value| value.to_string());
+                } else if !detail.is_empty() && detail != "character_reloaded" {
+                    self.read_time(&detail);
+                }
+                self.update_frame();
+                if added.is_some() {
+                    return self.discover();
+                }
+            }
+            Effect::BackgroundCharacter => {}
             Effect::Scene(_) | Effect::Saved(..) | Effect::Outfit => {
                 self.clear_pose_editor();
                 if command.action != "saved_pose" {
@@ -2136,6 +2486,9 @@ impl Studio {
                 self.control("lighting", LIGHTING_KEYS[self.lighting]);
                 self.control("physics", on_off(self.physics));
                 self.control("wind", on_off(self.wind));
+                if command.action == "outfit" && std::mem::take(&mut self.restore_character_group) {
+                    self.queue_background_characters();
+                }
                 if let Effect::Saved(path, true) = command.effect {
                     self.capture_thumbnail(path);
                 }
@@ -2217,6 +2570,7 @@ impl Studio {
                 );
             }
             Effect::Close => {
+                self.clear_parked_poses();
                 self.reset_preview();
                 self.notice = if self.paused {
                     "rePoser paused."
@@ -2494,6 +2848,41 @@ fn output_size(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_tabs_keeps_each_characters_model_and_timeline() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut studio, _) = Studio::boot(
+            Desktop {
+                game: folder.path().into(),
+                timing_cache: folder.path().into(),
+            },
+            Bridge::new(folder.path().into()),
+            &crate::settings::Preferences::default(),
+        );
+        let first_mesh = studio.mesh.clone();
+        studio.model_axes[1] = 40;
+        studio.session = Some("test-session".into());
+        studio.is_scene = true;
+        studio.position = 1120;
+        studio.duration = 3200;
+
+        studio.finish_character_tab(2, Some(0), None);
+        assert_eq!(
+            studio.character_tabs().collect::<Vec<_>>(),
+            [(1, "Tifa"), (2, "Cloud")]
+        );
+        assert_eq!(studio.character, 0);
+        assert!(studio.session.is_none());
+
+        studio.finish_character_tab(1, None, Some(2));
+        assert_eq!(studio.character_tabs().collect::<Vec<_>>(), [(1, "Tifa")]);
+        assert_eq!(studio.mesh, first_mesh);
+        assert_eq!(studio.model_axes[1], 40);
+        assert_eq!(studio.session.as_deref(), Some("test-session"));
+        assert_eq!(studio.position, 1120);
+        assert_eq!(studio.duration, 3200);
+    }
 
     #[test]
     fn thumbnail_batch_advances_to_the_next_pose_after_a_load_failure() {
