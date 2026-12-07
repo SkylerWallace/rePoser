@@ -22,15 +22,6 @@ fn main() {
     } else {
         std::fs::write(bundle, []).expect("could not mark this build as unbundled");
     }
-    println!("cargo:rerun-if-env-changed=REPOSER_OODLE_DLL");
-    let decoder = out_dir.join("oo2core_9_win64.dll");
-    if let Some(source) = env::var_os("REPOSER_OODLE_DLL") {
-        let source = PathBuf::from(source);
-        println!("cargo:rerun-if-changed={}", source.display());
-        std::fs::copy(source, decoder).expect("could not embed the Oodle decoder");
-    } else {
-        std::fs::write(decoder, []).expect("could not mark this build as missing Oodle");
-    }
     let (mut compiler, resource) = match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
         Ok("msvc") => {
             // The full Iced layout can exceed the default main-thread stack.

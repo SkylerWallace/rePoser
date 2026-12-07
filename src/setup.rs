@@ -402,38 +402,7 @@ pub(super) fn app_data_dir() -> io::Result<PathBuf> {
     Ok(current)
 }
 
-pub(super) fn prepare_decoder() -> io::Result<()> {
-    use std::io::Write;
-    const DECODER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/oo2core_9_win64.dll"));
-    if DECODER.is_empty() {
-        return Ok(());
-    }
-    let resources = app_data_dir()?.join("resources");
-    fs::create_dir_all(&resources)?;
-    let decoder = resources.join("oo2core_9_win64.dll");
-    let install = |path: &Path, payload: &[u8]| -> io::Result<()> {
-        if fs::read(path).as_deref().ok() != Some(payload) {
-            let mut staged = tempfile::NamedTempFile::new_in(&resources)?;
-            staged.write_all(payload)?;
-            staged.persist(path).map_err(|error| error.error)?;
-        }
-        Ok(())
-    };
-    if crate::standalone::available() {
-        let mut bundle = zip::ZipArchive::new(io::Cursor::new(crate::standalone::bundle()))?;
-        if let Ok(mut entry) = bundle.by_name("VC143/vcruntime140.dll") {
-            let mut payload = Vec::new();
-            io::Read::read_to_end(&mut entry, &mut payload)?;
-            install(&resources.join("vcruntime140.dll"), &payload)?;
-        }
-    }
-    install(&decoder, DECODER)?;
-    oodle_loader::set_decoder_path(decoder);
-    Ok(())
-}
-
 pub(super) fn prepare_resources() -> io::Result<PathBuf> {
-    prepare_decoder()?;
     let resources = app_data_dir()?.join("resources");
     fs::create_dir_all(&resources)?;
     let license = resources.join("retoc.LICENSE");
@@ -445,13 +414,6 @@ pub(super) fn prepare_resources() -> io::Result<PathBuf> {
         fs::write(
             font_license,
             include_bytes!("../assets/CascadiaMono.LICENSE"),
-        )?;
-    }
-    let decoder_loader_license = resources.join("oodle_loader.LICENSE");
-    if !decoder_loader_license.exists() {
-        fs::write(
-            decoder_loader_license,
-            include_bytes!("../vendor/oodle_loader/LICENSE-MIT"),
         )?;
     }
     Ok(resources)

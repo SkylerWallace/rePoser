@@ -41,10 +41,6 @@ const BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/reposer-ue4ss.zi
 const SCRIPT: &[u8] = include_bytes!("../RetroFitsPortraitPose/Scripts/main.lua");
 const SCRIPTS: &str = "Mods/RetroFitsPortraitPose/Scripts";
 
-pub fn bundle() -> &'static [u8] {
-    BUNDLE
-}
-
 pub fn available() -> bool {
     !BUNDLE.is_empty()
 }

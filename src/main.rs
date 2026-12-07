@@ -34,25 +34,22 @@ fn main() {
     ) {
         use std::path::Path;
         let values: Vec<_> = args.collect();
-        let result: Result<String, Box<dyn std::error::Error>> = setup::prepare_decoder()
-            .map_err(Into::into)
-            .and_then(|_| match (command, values.as_slice()) {
-                (Some("--read-scene-timing"), [root, child, character]) => scene_timing::read(
-                    Path::new(root),
-                    Path::new(child),
-                    &character.to_string_lossy(),
-                )
-                .map_err(Into::into),
-                (Some("--extract-scene"), [archive, scene, output]) => archives::extract_scene(
-                    Path::new(archive),
-                    &scene.to_string_lossy(),
-                    Path::new(output),
-                ),
-                (Some("--list-model-packages"), [archive]) => {
-                    archives::list_models(Path::new(archive))
-                }
-                _ => Err("Invalid archive or timing command arguments".into()),
-            });
+        let result: Result<String, Box<dyn std::error::Error>> = match (command, values.as_slice())
+        {
+            (Some("--read-scene-timing"), [root, child, character]) => scene_timing::read(
+                Path::new(root),
+                Path::new(child),
+                &character.to_string_lossy(),
+            )
+            .map_err(Into::into),
+            (Some("--extract-scene"), [archive, scene, output]) => archives::extract_scene(
+                Path::new(archive),
+                &scene.to_string_lossy(),
+                Path::new(output),
+            ),
+            (Some("--list-model-packages"), [archive]) => archives::list_models(Path::new(archive)),
+            _ => Err("Invalid archive or timing command arguments".into()),
+        };
         match result {
             Ok(output) => print!("{output}"),
             Err(error) => {
