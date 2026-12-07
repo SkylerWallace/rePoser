@@ -65,7 +65,10 @@ pub const TRACKING_MODES: [&str; 4] = ["Fixed", "Face", "Chest", "Face & chest b
 const TRACKING_KEYS: [&str; 4] = ["fixed", "face", "chest", "face_chest"];
 pub const DEFAULT_TRACKING: usize = 3;
 
-use crate::outfits::{Choices, Outfit};
+use crate::{
+    lighting::{self, Edit as LightingEdit, Preset as LightingPreset},
+    outfits::{Choices, Outfit},
+};
 
 #[derive(Debug, Clone, Copy)]
 pub enum Folder {
@@ -81,6 +84,54 @@ pub enum SavedNavigation {
     Forward,
     Up,
     Refresh,
+}
+
+impl SavedNavigation {
+    fn navigate(
+        self,
+        folder: &mut PathBuf,
+        draft: &mut PathBuf,
+        back: &mut Vec<PathBuf>,
+        forward: &mut Vec<PathBuf>,
+        is_folder: impl FnOnce(&std::path::Path) -> bool,
+    ) -> Result<bool, PathBuf> {
+        let target = match &self {
+            Self::Open(path) => Some(path.clone()),
+            Self::Submit => Some(PathBuf::from(
+                draft.to_string_lossy().trim().trim_matches('"'),
+            )),
+            Self::Back => back.last().cloned(),
+            Self::Forward => forward.last().cloned(),
+            Self::Up => folder.parent().map(std::path::Path::to_path_buf),
+            Self::Refresh => return Ok(false),
+        };
+        let Some(target) = target else {
+            return Ok(false);
+        };
+        if !target.is_absolute() || !is_folder(&target) {
+            return Err(target);
+        }
+        let changed = *folder != target;
+        if changed {
+            let previous = std::mem::replace(folder, target);
+            match self {
+                Self::Back => {
+                    back.pop();
+                    forward.push(previous);
+                }
+                Self::Forward => {
+                    forward.pop();
+                    back.push(previous);
+                }
+                _ => {
+                    back.push(previous);
+                    forward.clear();
+                }
+            }
+        }
+        *draft = folder.clone();
+        Ok(changed)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -131,6 +182,7 @@ pub enum Action {
     Folder(Folder),
     Portrait(bool),
     Lighting(usize),
+    EditLighting(LightingEdit),
     Scale(u32),
     MaxQuality(bool),
     Size(String),
@@ -327,7 +379,9 @@ pub struct Studio {
     pub pose_name: String,
     pub capture_pose_thumbnail: bool,
     pub portrait: bool,
-    pub lighting: usize,
+    lighting: usize,
+    pub lighting_editor: lighting::Editor,
+    manual_lighting_supported: bool,
     pub scale: u32,
     pub max_quality: bool,
     pub output_size: String,
@@ -453,6 +507,8 @@ impl Studio {
             capture_pose_thumbnail: true,
             portrait: true,
             lighting: 0,
+            lighting_editor: lighting::Editor::default(),
+            manual_lighting_supported: false,
             scale: 2,
             max_quality: false,
             output_size: "Automatic".into(),
@@ -487,6 +543,15 @@ impl Studio {
         } else {
             PathBuf::from(&p.screenshot_directory)
         };
+        self.lighting_editor.directory = if p.lighting_directory.is_empty() {
+            output.join("Lighting")
+        } else {
+            PathBuf::from(&p.lighting_directory)
+        };
+        self.lighting_editor.directory_text = self.lighting_editor.directory.clone();
+        self.lighting_editor.back.clear();
+        self.lighting_editor.forward.clear();
+        self.reload_lighting_presets();
         let default_poses = output.join("Poses");
         let saved = PathBuf::from(&p.saved_poses_directory);
         self.saved_folder = if saved.is_absolute() && saved.is_dir() {
@@ -522,6 +587,11 @@ impl Studio {
         ] {
             let _ = self.action(action);
         }
+        if self.lighting_editor.files.contains(&p.lighting_file) {
+            self.edit_lighting(LightingEdit::Select(LightingPreset::File(
+                p.lighting_file.clone(),
+            )));
+        }
     }
 
     pub fn restore_preferences(&mut self, p: &crate::settings::Preferences) {
@@ -552,6 +622,15 @@ impl Studio {
         p.portrait = self.portrait;
         p.shop_portrait = self.shop_portrait;
         p.lighting = self.lighting;
+        p.lighting_directory = self
+            .lighting_editor
+            .directory
+            .to_string_lossy()
+            .into_owned();
+        p.lighting_file = match &self.lighting_editor.preset {
+            Some(LightingPreset::File(filename)) => filename.clone(),
+            _ => String::new(),
+        };
         p.upscale = self.scale;
         p.max_quality = self.max_quality;
         p.show_frame = self.show_frame;
@@ -942,6 +1021,12 @@ impl Studio {
             Message::Setup(_) | Message::Settings(_) | Message::StudioTask(_, _) => {}
             Message::Layout(message) => {
                 if matches!(
+                    message,
+                    LayoutMessage::Page(super::layout::Page::LightingEditor)
+                ) {
+                    self.reload_lighting_presets();
+                }
+                if matches!(
                     &message,
                     LayoutMessage::Page(super::layout::Page::PoseEditor)
                 ) && !self.layout.editing_pose()
@@ -1287,11 +1372,9 @@ impl Studio {
                 self.update_frame();
             }
             Action::Lighting(index) if index < LIGHTING.len() => {
-                self.lighting = index;
-                if self.active {
-                    self.control("lighting", LIGHTING_KEYS[index]);
-                }
+                self.edit_lighting(LightingEdit::Select(LightingPreset::BuiltIn(index)));
             }
+            Action::EditLighting(edit) => self.edit_lighting(edit),
             Action::Scale(value) => {
                 self.scale = value;
                 self.output_size = "Automatic".into();
@@ -1392,6 +1475,154 @@ impl Studio {
             args,
             effect,
         });
+    }
+
+    fn reload_lighting_presets(&mut self) {
+        if let Err(error) = self.lighting_editor.reload() {
+            self.notice = format!("Could not read lighting presets. {error}");
+        }
+        if let Some(LightingPreset::File(filename)) = &self.lighting_editor.preset
+            && !self.lighting_editor.files.contains(filename)
+        {
+            self.lighting_editor.preset = Some(LightingPreset::Manual);
+        }
+    }
+
+    fn navigate_lighting(&mut self, nav: SavedNavigation) {
+        let editor = &mut self.lighting_editor;
+        match nav.navigate(
+            &mut editor.directory,
+            &mut editor.directory_text,
+            &mut editor.back,
+            &mut editor.forward,
+            |path| !path.exists() || path.is_dir(),
+        ) {
+            Ok(changed) => {
+                if changed {
+                    if matches!(editor.preset, Some(LightingPreset::File(_))) {
+                        editor.preset = Some(LightingPreset::Manual);
+                    }
+                    editor.files.clear();
+                }
+                self.reload_lighting_presets();
+            }
+            Err(path) => self.notice = format!("Could not open folder {}.", path.display()),
+        }
+    }
+
+    fn edit_lighting(&mut self, edit: LightingEdit) {
+        let editor = &mut self.lighting_editor;
+        match edit {
+            LightingEdit::Select(preset) => {
+                match &preset {
+                    LightingPreset::BuiltIn(index) => self.lighting = *index,
+                    LightingPreset::File(filename) if editor.files.contains(filename) => {
+                        if let Err(error) = editor.load(filename) {
+                            self.notice = format!("Could not open lighting preset. {error}");
+                            self.reload_lighting_presets();
+                            return;
+                        }
+                    }
+                    LightingPreset::Manual => {}
+                    LightingPreset::File(_) => return,
+                }
+                editor.preset = Some(preset);
+            }
+            LightingEdit::Add if editor.lights.len() < lighting::MAX_LIGHTS => {
+                editor.tab = editor.lights.len();
+                editor
+                    .lights
+                    .push(lighting::FIELDS.map(|(_, _, value)| value).into());
+                editor.preset = Some(LightingPreset::Manual);
+            }
+            LightingEdit::Remove(index) if index < editor.lights.len() => {
+                editor.lights.remove(index);
+                if index < editor.tab {
+                    editor.tab -= 1;
+                }
+                editor.tab = editor.tab.min(editor.lights.len().saturating_sub(1));
+                editor.preset = Some(LightingPreset::Manual);
+            }
+            LightingEdit::Value(index, field, _) | LightingEdit::Text(index, field, _)
+                if index < editor.lights.len() && field < lighting::FIELDS.len() =>
+            {
+                let light = &mut editor.lights[index];
+                let range = &lighting::FIELDS[field].1;
+                let value = match edit {
+                    LightingEdit::Value(_, _, value) => {
+                        let value = value.clamp(*range.start(), *range.end());
+                        light.text[field] = value.to_string();
+                        value
+                    }
+                    LightingEdit::Text(_, _, text) => {
+                        light.text[field] = text;
+                        let Ok(value) = light.text[field].parse::<i32>() else {
+                            return;
+                        };
+                        if !range.contains(&value) {
+                            return;
+                        }
+                        value
+                    }
+                    _ => unreachable!(),
+                };
+                if light.values[field] == value {
+                    return;
+                }
+                light.values[field] = value;
+                editor.preset = Some(LightingPreset::Manual);
+            }
+            LightingEdit::Tab(index) if index < editor.lights.len() => {
+                editor.tab = index;
+                return;
+            }
+            LightingEdit::Directory(text) => {
+                editor.directory_text = text.into();
+                return;
+            }
+            LightingEdit::Navigate(nav) => {
+                self.navigate_lighting(nav);
+                return;
+            }
+            LightingEdit::Name(name) => {
+                editor.name = name;
+                return;
+            }
+            LightingEdit::Save if !editor.lights.is_empty() => match editor.save() {
+                Ok(filename) => {
+                    self.notice = format!("Saved lighting preset {filename}.");
+                    editor.preset = Some(LightingPreset::File(filename));
+                    editor.name.clear();
+                    self.reload_lighting_presets();
+                }
+                Err(error) => {
+                    self.notice = format!("Could not save lighting preset. {error}");
+                    return;
+                }
+            },
+            _ => return,
+        }
+        self.sync_lighting();
+    }
+
+    fn sync_lighting(&mut self) {
+        if !self.active {
+            return;
+        }
+        let wire = match self.lighting_editor.preset {
+            Some(LightingPreset::Manual | LightingPreset::File(_))
+                if self.manual_lighting_supported =>
+            {
+                self.lighting_editor.wire()
+            }
+            Some(LightingPreset::Manual | LightingPreset::File(_)) => {
+                self.notice =
+                    "Restart Rebirth to enable manual lighting in the updated bridge.".into();
+                LIGHTING_KEYS[self.lighting].into()
+            }
+            _ => LIGHTING_KEYS[self.lighting].into(),
+        };
+        self.control("lighting", wire);
     }
 
     fn set_fov(&mut self, degrees: i32) {
@@ -1967,51 +2198,25 @@ impl Studio {
 
     fn navigate_saved(&mut self, nav: SavedNavigation) {
         self.pose_menu.popup = None;
-        let target = match &nav {
-            SavedNavigation::Open(path) => Some(path.clone()),
-            SavedNavigation::Submit => Some(PathBuf::from(
-                self.saved_folder_draft
-                    .to_string_lossy()
-                    .trim()
-                    .trim_matches('"'),
-            )),
-            SavedNavigation::Back => self.saved_back.last().cloned(),
-            SavedNavigation::Forward => self.saved_forward.last().cloned(),
-            SavedNavigation::Up => self.saved_folder.parent().map(std::path::Path::to_path_buf),
-            SavedNavigation::Refresh => {
+        match nav.navigate(
+            &mut self.saved_folder,
+            &mut self.saved_folder_draft,
+            &mut self.saved_back,
+            &mut self.saved_forward,
+            std::path::Path::is_dir,
+        ) {
+            Ok(changed) => {
+                if changed {
+                    self.saved_folder_revision = self.saved_folder_revision.wrapping_add(1);
+                    self.saved_search.clear();
+                    self.pose_menu.selected.clear();
+                    self.pose_menu.anchor = None;
+                    self.saved_selected_directory = None;
+                }
                 self.refresh_saved_folder();
-                return;
             }
-        };
-        let Some(target) = target else { return };
-        if !target.is_absolute() || !target.is_dir() {
-            self.notice = format!("Could not open folder {}.", target.display());
-            return;
+            Err(path) => self.notice = format!("Could not open folder {}.", path.display()),
         }
-        if target != self.saved_folder {
-            let previous = std::mem::replace(&mut self.saved_folder, target);
-            match nav {
-                SavedNavigation::Back => {
-                    self.saved_back.pop();
-                    self.saved_forward.push(previous);
-                }
-                SavedNavigation::Forward => {
-                    self.saved_forward.pop();
-                    self.saved_back.push(previous);
-                }
-                _ => {
-                    self.saved_back.push(previous);
-                    self.saved_forward.clear();
-                }
-            }
-            self.saved_folder_revision = self.saved_folder_revision.wrapping_add(1);
-            self.saved_search.clear();
-            self.pose_menu.selected.clear();
-            self.pose_menu.anchor = None;
-            self.saved_selected_directory = None;
-        }
-        self.saved_folder_draft = self.saved_folder.clone();
-        self.refresh_saved_folder();
     }
 
     fn finish_job(&mut self, job: JobResult) {
@@ -2478,6 +2683,8 @@ impl Studio {
         match command.effect {
             Effect::CheckBridge => {
                 self.bridge_ready = detail.lines().any(|line| line == "lighting_presets_v2");
+                self.manual_lighting_supported =
+                    detail.lines().any(|line| line == "manual_lighting_v1");
                 self.editor_supported = detail.lines().any(|line| line == "pose_editor_v2");
                 self.title_menu_supported = detail.lines().any(|line| line == "title_menu_v1");
                 self.outfit_options_supported =
@@ -2582,7 +2789,7 @@ impl Studio {
                     self.control("hide_party", "on");
                 }
                 self.control("tracking", TRACKING_KEYS[self.tracking]);
-                self.control("lighting", LIGHTING_KEYS[self.lighting]);
+                self.sync_lighting();
                 self.control("physics", on_off(self.physics));
                 self.control("wind", on_off(self.wind));
                 self.sync_outfit_options();

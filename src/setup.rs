@@ -170,6 +170,15 @@ impl App {
                         | crate::workflow::Action::Portrait(_)
                         | crate::workflow::Action::ShopPortrait
                         | crate::workflow::Action::Lighting(_)
+                        | crate::workflow::Action::EditLighting(
+                            crate::lighting::Edit::Select(_)
+                                | crate::lighting::Edit::Navigate(_)
+                                | crate::lighting::Edit::Save
+                                | crate::lighting::Edit::Add
+                                | crate::lighting::Edit::Remove(_)
+                                | crate::lighting::Edit::Value(..)
+                                | crate::lighting::Edit::Text(..)
+                        )
                         | crate::workflow::Action::Scale(_)
                         | crate::workflow::Action::MaxQuality(_)
                         | crate::workflow::Action::ShowFrame(_)

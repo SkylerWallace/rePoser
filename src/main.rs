@@ -8,6 +8,7 @@ mod desktop;
 mod frame;
 mod installation;
 mod layout;
+mod lighting;
 mod outfits;
 mod path_input;
 mod pose_editor;

@@ -669,7 +669,7 @@ local function captureMainView(args, holdView)
         Z = aim.Z,
     }, { Pitch = 0, Yaw = yaw, Roll = 0 })
     assert(valid(camera), "Could not spawn the main-view camera")
-    local lights, lightRadii = {}, {}
+    local lights, lightRadii, manualLights = {}, {}, {}
     local maskComponent
     local originalMask
     local hiddenPreview
@@ -726,6 +726,9 @@ local function captureMainView(args, holdView)
             if valid(light) then light:K2_DestroyActor() end
         end
         if valid(camera) then camera:K2_DestroyActor() end
+        for _, light in ipairs(manualLights) do
+            if valid(light) then light:K2_DestroyActor() end
+        end
         mainCaptureActive = false
         print(prefix .. "Main-camera test finished\n")
     end
@@ -921,7 +924,7 @@ local function captureMainView(args, holdView)
         controller:SetViewTargetWithBlend(camera, 0, 0, 0, false)
         if holdView then
             closeStudioCamera = restore
-            studioCamera = {actor = camera, lights = lights, radii = lightRadii, heading = yaw - 180, orbit = 0}
+            studioCamera = {actor = camera, lights = lights, radii = lightRadii, manualLights = manualLights, heading = yaw - 180, orbit = 0}
             return
         end
         ExecuteWithDelay(math.floor(warmup * 1000 + 0.5), function()
@@ -1962,7 +1965,7 @@ if commandPath then
         if character == "@studio" then
             return {
                 "reference_pose", "session_cleanup", "view_controls_v2", "view_controls_v3",
-                "lighting_presets_v1", "lighting_presets_v2",
+                "lighting_presets_v1", "lighting_presets_v2", "manual_lighting_v1",
                 "pose_editor_v2",
                 "title_menu_v1",
                 "character_tabs_v1",
@@ -2091,6 +2094,7 @@ if commandPath then
     local defaultPortraitStyle = {width = 104}
     local defaultStudioLighting = "vanilla"
     local studioLighting = defaultStudioLighting
+    local manualRig = {}
     local studioTracking = "face_chest"
     local studioFov = 45
     local function parseTransform(values, camera)
@@ -2143,6 +2147,7 @@ if commandPath then
         none = {},
     }
     studioLightPresets.gold_bright = studioLightPresets.gold
+    studioLightPresets.manual = {}
 
     local parkedPreviews = {}
     local activeSlot = 1
@@ -2318,7 +2323,48 @@ if commandPath then
                 }, {Pitch = -elevation, Yaw = direction + 180, Roll = 0})
             end
         end
+        if studioLighting == "manual" then
+            for i, setting in ipairs(manualRig) do
+                local light = view.manualLights[i]
+                if valid(light) then
+                    local front, side, height, tilt, turn, roll = table.unpack(setting)
+                    light:K2_TeleportTo({
+                        X = lightX + forwardX * front - forwardY * side,
+                        Y = lightY + forwardY * front + forwardX * side,
+                        Z = lightZ + height + math.sin(pitch) * front,
+                    }, {Pitch = -elevation + tilt, Yaw = direction + 180 + turn, Roll = roll})
+                end
+            end
+        end
         view.target = {X = x, Y = y, Z = z}
+    end
+
+    local function applyManualLights(view, rig)
+        local lights = view.manualLights
+        for i = #lights, #rig + 1, -1 do
+            if valid(lights[i]) then lights[i]:K2_DestroyActor() end
+            lights[i] = nil
+        end
+        for i, setting in ipairs(rig) do
+            local light = lights[i]
+            if not valid(light) then
+                local class = StaticFindObject("/Script/Engine.SpotLight")
+                assert(valid(class), "Studio spotlight class is unavailable")
+                light = view.actor:GetWorld():SpawnActor(class,
+                    view.actor:K2_GetActorLocation(), view.actor:K2_GetActorRotation())
+                assert(valid(light), "Could not spawn a Studio spotlight")
+                lights[i] = light
+            end
+            local component = light.SpotLightComponent
+            if not valid(component) then component = light.LightComponent end
+            assert(valid(component), "Studio spotlight component is unavailable")
+            component:SetMobility(2)
+            component:SetAttenuationRadius(1800)
+            component:SetCastShadows(false)
+            component.bUseTemperature = true
+            component:SetTemperature(setting[8])
+            component:SetIntensity(setting[7])
+        end
     end
 
     local function setStudioLighting(mode)
@@ -2341,6 +2387,7 @@ if commandPath then
                     component:SetLightColor({R = setting[5], G = setting[6], B = setting[7], A = 1}, false)
                 end
             end
+            applyManualLights(view, mode == "manual" and manualRig or {})
         end
         studioLighting = mode
         if view then updateStudioCamera() end
@@ -2764,7 +2811,27 @@ if commandPath then
             end
             return {}
         end,
-        lighting = setStudioLighting,
+        lighting = function(mode, encoded)
+            if mode == "manual" then
+                local rig = {}
+                for record in (encoded or ""):gmatch("[^;]+") do
+                    assert(#rig < 16, "Too many Studio lights")
+                    local x, y, z, pitch, yaw, roll, intensity, temperature =
+                        record:match("^(-?%d+),(-?%d+),(-?%d+),(-?%d+),(-?%d+),(-?%d+),(%d+),(%d+)$")
+                    assert(x, "Invalid Studio spotlight settings")
+                    local values = {tonumber(x), tonumber(y), tonumber(z), tonumber(pitch), tonumber(yaw),
+                        tonumber(roll), tonumber(intensity), tonumber(temperature)}
+                    for i = 1, 6 do
+                        assert(math.abs(values[i]) <= (i <= 3 and 1000 or 180), "Studio spotlight transform out of range")
+                    end
+                    assert(values[7] <= 100000 and values[8] >= 1000 and values[8] <= 15000,
+                        "Studio spotlight settings out of range")
+                    rig[#rig + 1] = values
+                end
+                manualRig = rig
+            end
+            return setStudioLighting(mode)
+        end,
         wind = function(mode)
             assert(mode == "on" or mode == "off", "Choose whether wind affects the preview")
             local enabled = mode == "on"
@@ -3954,6 +4021,7 @@ if commandPath then
         scrubSession = nil
         studioFov = 45
         studioLighting = defaultStudioLighting
+        manualRig = {}
         local problems = {}
         for _, cleanup in ipairs({
             function() setPreviewUi("show") end,

@@ -1,8 +1,8 @@
 use super::{
     Message, Studio,
+    lighting::{self, Edit as LightingEdit, Preset as LightingPreset},
     workflow::{
-        Action, CHARACTERS, DEFAULT_TRACKING, FOV_RANGE, Folder, LIGHTING, SavedNavigation,
-        TRACKING_MODES,
+        Action, CHARACTERS, DEFAULT_TRACKING, FOV_RANGE, Folder, SavedNavigation, TRACKING_MODES,
     },
 };
 use iced::{
@@ -41,6 +41,7 @@ pub(super) enum Page {
     Animations,
     SavedPoses,
     PoseEditor,
+    LightingEditor,
 }
 
 #[derive(Debug, Clone)]
@@ -541,6 +542,7 @@ impl Layout {
                 (Page::Animations, "Animations"),
                 (Page::SavedPoses, "Saved Poses"),
                 (Page::PoseEditor, "Pose Editor"),
+                (Page::LightingEditor, "Lighting Editor"),
             ]
             .map(|(page, label)| {
                 material_tab(
@@ -548,7 +550,7 @@ impl Layout {
                     Message::Layout(LayoutMessage::Page(page)),
                     label,
                     self.page == page,
-                    if self.width < 450. {
+                    if self.width < 560. {
                         Fill
                     } else {
                         Length::Fixed(126.)
@@ -568,6 +570,7 @@ impl Layout {
             Page::Animations => self.animations(ui, studio, list_height),
             Page::SavedPoses => saved_poses(ui, studio, self),
             Page::PoseEditor => pose_editor(ui, studio, list_height),
+            Page::LightingEditor => lighting_editor(ui, studio, self.width),
         };
         let browser = container(browser)
             .width(Fill)
@@ -965,10 +968,11 @@ pub(super) fn visible_saved_poses<'a>(
 }
 
 #[derive(Clone)]
-struct CharacterTabVisual {
-    name: &'static str,
+struct StudioTabVisual {
+    name: String,
     selected: bool,
     show_close: bool,
+    close_hint: &'static str,
 }
 
 fn outfit_options<'a>(
@@ -1125,19 +1129,20 @@ fn character_tabs(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Mes
     let enabled = studio.can_change_character_tabs();
     let mut selected_index = 0;
     let mut strip = TabBar::new(ui.motion, move |visual, width| {
-        character_tab(ui, visual, width, None, None)
+        studio_tab(ui, visual, width, None, None)
     });
     for (index, (id, name)) in studio.character_tabs().enumerate() {
         let selected = current == id;
         if selected {
             selected_index = index;
         }
-        let visual = CharacterTabVisual {
-            name,
+        let visual = StudioTabVisual {
+            name: name.into(),
             selected,
             show_close: count > 1,
+            close_hint: "Remove character",
         };
-        let tab = character_tab(
+        let tab = studio_tab(
             ui,
             &visual,
             width,
@@ -1146,6 +1151,25 @@ fn character_tabs(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Mes
         );
         strip = strip.item(id, tab, visual);
     }
+    studio_tab_strip(
+        ui,
+        strip,
+        width,
+        (current, selected_index, count),
+        enabled.then_some(Action::AddCharacterTab),
+        "Add character",
+    )
+}
+
+fn studio_tab_strip<'a>(
+    ui: UiContext,
+    strip: sk_iced::components::TabBar<'a, Message, StudioTabVisual>,
+    width: f32,
+    (current, selected_index, count): (u64, usize, usize),
+    add: Option<Action>,
+    add_hint: &'static str,
+) -> Element<'a, Message> {
+    let enabled = add.is_some();
     let add = Button::custom(
         ui.appearance,
         ui.motion,
@@ -1153,7 +1177,7 @@ fn character_tabs(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Mes
             .width(28)
             .height(28)
             .padding(0)
-            .on_press_maybe(enabled.then_some(Message::Action(Action::AddCharacterTab)))
+            .on_press_maybe(add.map(Message::Action))
             .style(move |theme, status| {
                 let tokens = ui.appearance.tokens(theme);
                 button::Style {
@@ -1182,7 +1206,7 @@ fn character_tabs(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Mes
     let add: Element<'_, _> = add.into();
     let start = selected_index as f32 * (width + 2.);
     let tabs = strip
-        .control(Tooltip::new(ui.appearance, add, "Add character").build())
+        .control(Tooltip::new(ui.appearance, add, add_hint).build())
         .overflow(
             current,
             start,
@@ -1208,9 +1232,9 @@ fn character_tabs(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Mes
         .into()
 }
 
-fn character_tab(
+fn studio_tab(
     ui: UiContext,
-    visual: &CharacterTabVisual,
+    visual: &StudioTabVisual,
     width: f32,
     select: Option<Action>,
     close: Option<Action>,
@@ -1222,7 +1246,7 @@ fn character_tab(
     let title = Button::custom(
         ui.appearance,
         ui.motion,
-        button(container(list_text(visual.name)).clip(true))
+        button(container(list_text(visual.name.clone())).clip(true))
             .width(title_width)
             .height(30)
             .padding([5, 10])
@@ -1263,7 +1287,7 @@ fn character_tab(
         let close: Element<'_, _> = close.into();
         Tab::parts(
             title,
-            Tooltip::new(ui.appearance, close, "Remove character").build(),
+            Tooltip::new(ui.appearance, close, visual.close_hint).build(),
         )
         .build()
     } else {
@@ -1278,7 +1302,50 @@ fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Ele
         SavedPoseView::List => saved_pose_list(ui, studio, layout, matches),
         SavedPoseView::Grid => saved_pose_grid(ui, studio, layout, matches),
     };
-    let navigate = |action| Message::Action(Action::NavigateSaved(action));
+    column![
+        folder_navigation(
+            ui,
+            &studio.saved_folder_draft,
+            (
+                !studio.saved_back.is_empty(),
+                !studio.saved_forward.is_empty(),
+                studio.saved_folder.parent().is_some()
+            ),
+            Action::NavigateSaved,
+            Action::SavedFolder,
+        ),
+        row![
+            ui.text_input("Search saved poses", &studio.saved_search)
+                .width(Fill)
+                .on_input(|value| Message::Action(Action::SavedSearch(value)))
+                .build(),
+            ui.segmented()
+                .labels(["List", "Grid"])
+                .selected(usize::from(layout.saved_pose_view == SavedPoseView::Grid))
+                .width(112)
+                .feedback(false)
+                .on_select(|index| Message::Layout(LayoutMessage::SavedPoseView(
+                    [SavedPoseView::List, SavedPoseView::Grid][index]
+                )))
+                .build(),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center),
+        results,
+    ]
+    .spacing(8)
+    .height(Fill)
+    .into()
+}
+
+fn folder_navigation<'a>(
+    ui: UiContext,
+    draft: &'a std::path::Path,
+    (can_back, can_forward, can_up): (bool, bool, bool),
+    navigate: impl Fn(SavedNavigation) -> Action,
+    edit: impl Fn(String) -> Action + 'a,
+) -> Row<'a, Message> {
+    let navigate = |action| Message::Action(navigate(action));
     let nav_button = |icon: &'static str, label: &'static str, action, enabled: bool| {
         use sk_iced::animation::feedback::RefreshIcon;
         use sk_iced::components::ButtonLayout;
@@ -1317,58 +1384,20 @@ fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Ele
         )
         .build()
     };
-    column![
-        row![
-            nav_button(
-                "←",
-                "Back",
-                SavedNavigation::Back,
-                !studio.saved_back.is_empty()
-            ),
-            nav_button(
-                "→",
-                "Forward",
-                SavedNavigation::Forward,
-                !studio.saved_forward.is_empty()
-            ),
-            nav_button(
-                "↑",
-                "Up",
-                SavedNavigation::Up,
-                studio.saved_folder.parent().is_some()
-            ),
-            nav_button("↻", "Refresh", SavedNavigation::Refresh, true),
-            super::path_input::field(
-                ui,
-                &studio.saved_folder_draft,
-                |value| { Message::Action(Action::SavedFolder(value)) },
-                Some(navigate(SavedNavigation::Submit))
-            ),
-        ]
-        .spacing(6)
-        .align_y(iced::Alignment::Center),
-        row![
-            ui.text_input("Search saved poses", &studio.saved_search)
-                .width(Fill)
-                .on_input(|value| Message::Action(Action::SavedSearch(value)))
-                .build(),
-            ui.segmented()
-                .labels(["List", "Grid"])
-                .selected(usize::from(layout.saved_pose_view == SavedPoseView::Grid))
-                .width(112)
-                .feedback(false)
-                .on_select(|index| Message::Layout(LayoutMessage::SavedPoseView(
-                    [SavedPoseView::List, SavedPoseView::Grid][index]
-                )))
-                .build(),
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center),
-        results,
+    row![
+        nav_button("←", "Back", SavedNavigation::Back, can_back),
+        nav_button("→", "Forward", SavedNavigation::Forward, can_forward),
+        nav_button("↑", "Up", SavedNavigation::Up, can_up),
+        nav_button("↻", "Refresh", SavedNavigation::Refresh, true),
+        super::path_input::field(
+            ui,
+            draft,
+            move |value| Message::Action(edit(value)),
+            Some(navigate(SavedNavigation::Submit)),
+        ),
     ]
-    .spacing(8)
-    .height(Fill)
-    .into()
+    .spacing(6)
+    .align_y(iced::Alignment::Center)
 }
 
 fn saved_directory<'a>(
@@ -2075,6 +2104,162 @@ fn pose_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
     .into()
 }
 
+fn lighting_choice(ui: UiContext, studio: &Studio, enabled: bool) -> Element<'static, Message> {
+    let editor = &studio.lighting_editor;
+    choice(
+        ui,
+        &editor.options(),
+        editor.preset.clone().unwrap_or(LightingPreset::BuiltIn(0)),
+        enabled,
+        |preset| Action::EditLighting(LightingEdit::Select(preset)),
+    )
+}
+
+fn lighting_editor(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Message> {
+    use sk_iced::components::{TabBar, TabSizing};
+
+    let editor = &studio.lighting_editor;
+    let enabled = !studio.busy();
+    let edit = |edit| Message::Action(Action::EditLighting(edit));
+    let button =
+        |label, change, enabled| action_button(ui, label, Action::EditLighting(change), enabled);
+    let count = editor.lights.len();
+    let tab_width = TabSizing::new()
+        .reserved(2. * f32::from(PAGE_GUTTER) + 58.)
+        .width(width, count.max(1));
+    let mut tabs = TabBar::new(ui.motion, move |visual, width| {
+        studio_tab(ui, visual, width, None, None)
+    });
+    for index in 0..editor.lights.len() {
+        let visual = StudioTabVisual {
+            name: format!("Light {}", index + 1),
+            selected: index == editor.tab,
+            show_close: true,
+            close_hint: "Remove light",
+        };
+        let tab = studio_tab(
+            ui,
+            &visual,
+            tab_width,
+            (index != editor.tab).then_some(Action::EditLighting(LightingEdit::Tab(index))),
+            enabled.then_some(Action::EditLighting(LightingEdit::Remove(index))),
+        );
+        tabs = tabs.item(index as u64, tab, visual);
+    }
+    let tabs = studio_tab_strip(
+        ui,
+        tabs,
+        tab_width,
+        (editor.tab as u64, editor.tab, count),
+        (enabled && count < lighting::MAX_LIGHTS)
+            .then_some(Action::EditLighting(LightingEdit::Add)),
+        "Add light",
+    );
+    let mut navigation = folder_navigation(
+        ui,
+        &editor.directory_text,
+        (
+            !editor.back.is_empty(),
+            !editor.forward.is_empty(),
+            editor.directory.parent().is_some(),
+        ),
+        |navigation| Action::EditLighting(LightingEdit::Navigate(navigation)),
+        |path| Action::EditLighting(LightingEdit::Directory(path)),
+    );
+    if !editor.subfolders.is_empty() {
+        let parent = editor.directory.clone();
+        navigation = navigation.push(
+            Dropdown::new(
+                ui.appearance,
+                editor.subfolders.clone(),
+                None,
+                move |name| {
+                    edit(LightingEdit::Navigate(SavedNavigation::Open(
+                        parent.join(name),
+                    )))
+                },
+            )
+            .placeholder("Subfolders")
+            .width(112)
+            .build(),
+        );
+    }
+
+    let mut controls = column![
+        FormField::new(
+            ui.appearance,
+            "Lighting preset",
+            lighting_choice(ui, studio, enabled)
+        )
+        .label_width(116)
+        .build(),
+        navigation,
+        tabs,
+    ]
+    .spacing(7);
+    if let Some(light) = editor.lights.get(editor.tab) {
+        let index = editor.tab;
+        let control = |field: usize| -> Element<'_, Message> {
+            let (label, range, _) = &lighting::FIELDS[field];
+            let value = light.values[field];
+            let slider = Slider::new(range.clone(), value, move |value| {
+                edit(LightingEdit::Value(index, field, value))
+            })
+            .with_appearance(ui.appearance)
+            .width(Fill)
+            .enabled(enabled);
+            let adjustment = row![
+                slider,
+                number_stepper(
+                    ui,
+                    &light.text[field],
+                    value,
+                    range.clone(),
+                    enabled,
+                    move |text| Action::EditLighting(LightingEdit::Text(index, field, text)),
+                    move |value| Action::EditLighting(LightingEdit::Value(index, field, value))
+                ),
+            ]
+            .spacing(7)
+            .align_y(iced::Center);
+            if width < 570. {
+                column![text(*label).size(12), adjustment].spacing(1).into()
+            } else {
+                FormField::new(ui.appearance, *label, adjustment)
+                    .label_width(102)
+                    .build()
+                    .into()
+            }
+        };
+        let slider_column = |fields: [usize; 4]| column(fields.map(control)).spacing(5).width(Fill);
+        controls = controls
+            .push(row![slider_column([5, 3, 4, 6]), slider_column([1, 0, 2, 7]),].spacing(14));
+        controls = controls.push(
+            row![
+                ui.text_input("Preset name", &editor.name)
+                    .width(Fill)
+                    .on_input(move |name| edit(LightingEdit::Name(name)))
+                    .on_submit_maybe(
+                        (enabled && !editor.name.trim().is_empty())
+                            .then_some(edit(LightingEdit::Save))
+                    )
+                    .build(),
+                button(
+                    "Save preset",
+                    LightingEdit::Save,
+                    enabled && !editor.name.trim().is_empty()
+                ),
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
+        );
+    }
+    ScrollArea::new(ui.appearance, controls)
+        .height(Fill)
+        .build()
+        .into()
+}
+
 fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
     let enabled = !studio.busy();
     let options = row![
@@ -2120,9 +2305,7 @@ fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
             .width(Fill),
             column![
                 text("Lighting").size(13),
-                choice(ui, &LIGHTING, LIGHTING[studio.lighting], enabled, |value| {
-                    Action::Lighting(LIGHTING.iter().position(|item| *item == value).unwrap_or(0))
-                })
+                lighting_choice(ui, studio, enabled)
             ]
             .spacing(4)
             .width(Fill),
