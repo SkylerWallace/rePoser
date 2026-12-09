@@ -1652,6 +1652,10 @@ impl Studio {
                     .push(lighting::FIELDS.map(|(_, _, value)| value).into());
                 editor.preset = Some(LightingPreset::Manual);
             }
+            LightingEdit::ApplyLightPreset(index, preset) if index < editor.lights.len() => {
+                editor.lights[index] = preset.values.into();
+                editor.preset = Some(LightingPreset::Manual);
+            }
             LightingEdit::Remove(index) if index < editor.lights.len() => {
                 editor.lights.remove(index);
                 if index < editor.tab {
@@ -3348,6 +3352,43 @@ fn output_size(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn individual_presets_replace_only_the_target_light_and_save_with_the_set() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut studio, _) = Studio::boot(
+            Desktop {
+                game: folder.path().into(),
+                timing_cache: folder.path().into(),
+            },
+            Bridge::new(folder.path().into()),
+            &crate::settings::Preferences::default(),
+        );
+        studio.lighting_editor.directory = folder.path().join("Lighting");
+        studio.edit_lighting(LightingEdit::Add);
+        studio.edit_lighting(LightingEdit::Add);
+        let first = studio.lighting_editor.lights[0].values;
+
+        for preset in lighting::LIGHT_PRESETS {
+            studio.edit_lighting(LightingEdit::ApplyLightPreset(1, preset));
+            assert_eq!(studio.lighting_editor.lights[0].values, first);
+            assert_eq!(studio.lighting_editor.lights[1].values, preset.values);
+            assert_eq!(
+                studio.lighting_editor.lights[1].text,
+                preset.values.map(|value| value.to_string())
+            );
+            assert_eq!(studio.lighting_editor.preset, Some(LightingPreset::Manual));
+        }
+
+        let wire = studio.lighting_editor.wire();
+        studio.edit_lighting(LightingEdit::Name("Portrait".into()));
+        studio.edit_lighting(LightingEdit::Save);
+        studio.edit_lighting(LightingEdit::Remove(1));
+        studio.edit_lighting(LightingEdit::Select(LightingPreset::File(
+            "Portrait.lighting.json".into(),
+        )));
+        assert_eq!(studio.lighting_editor.wire(), wire);
+    }
 
     #[test]
     fn gameplay_preview_uses_the_clip_timeline_and_enables_pose_capture() {

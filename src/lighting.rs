@@ -18,6 +18,63 @@ pub const FIELDS: [(&str, RangeInclusive<i32>, i32); 8] = [
 
 type Values = [i32; FIELDS.len()];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LightPreset {
+    name: &'static str,
+    pub values: Values,
+}
+
+impl std::fmt::Display for LightPreset {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name)
+    }
+}
+
+// Camera-relative offsets in bridge field order. Height is relative to the
+// framing anchor, which is approximately 35 cm below the head bone.
+pub const LIGHT_PRESETS: [LightPreset; 10] = [
+    LightPreset {
+        name: "Loop key",
+        values: [175, -100, 125, -25, -30, 0, 20_000, 5600],
+    },
+    LightPreset {
+        name: "Rembrandt key",
+        values: [140, -165, 205, -39, -50, 0, 24_000, 5600],
+    },
+    LightPreset {
+        name: "Butterfly key",
+        values: [160, 0, 185, -44, 0, 0, 22_000, 5600],
+    },
+    LightPreset {
+        name: "Split key",
+        values: [0, -190, 55, -8, -90, 0, 18_000, 5600],
+    },
+    LightPreset {
+        name: "On-axis fill",
+        values: [200, 0, 35, 0, 0, 0, 5_000, 5600],
+    },
+    LightPreset {
+        name: "Off-axis fill",
+        values: [175, 115, 65, -8, 33, 0, 5_000, 5600],
+    },
+    LightPreset {
+        name: "Clamshell fill",
+        values: [160, 0, -35, 24, 0, 0, 3_500, 5600],
+    },
+    LightPreset {
+        name: "Hair light",
+        values: [-115, 0, 205, -55, 180, 0, 11_000, 5600],
+    },
+    LightPreset {
+        name: "Camera-left rim",
+        values: [-115, 125, 110, -20, 133, 0, 12_000, 5600],
+    },
+    LightPreset {
+        name: "Camera-right rim",
+        values: [-115, -125, 110, -20, -133, 0, 12_000, 5600],
+    },
+];
+
 pub struct Light {
     pub values: Values,
     pub text: [String; FIELDS.len()],
@@ -57,6 +114,7 @@ impl std::fmt::Display for Preset {
 pub enum Edit {
     Select(Preset),
     Add,
+    ApplyLightPreset(usize, LightPreset),
     Remove(usize),
     Tab(usize),
     Value(usize, usize, i32),

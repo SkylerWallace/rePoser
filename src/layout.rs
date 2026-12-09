@@ -2438,6 +2438,24 @@ fn lighting_editor(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Me
     .spacing(7);
     if let Some(light) = editor.lights.get(editor.tab) {
         let index = editor.tab;
+        controls = controls.push(
+            FormField::new(
+                ui.appearance,
+                "Light preset",
+                Dropdown::new(
+                    ui.appearance,
+                    lighting::LIGHT_PRESETS.to_vec(),
+                    None,
+                    move |preset| edit(LightingEdit::ApplyLightPreset(index, preset)),
+                )
+                .placeholder("Apply to this light")
+                .enabled(enabled)
+                .width(Fill)
+                .build(),
+            )
+            .label_width(116)
+            .build(),
+        );
         let control = |field: usize| -> Element<'_, Message> {
             let (label, range, _) = &lighting::FIELDS[field];
             let value = light.values[field];
@@ -2484,7 +2502,7 @@ fn lighting_editor(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Me
                     )
                     .build(),
                 button(
-                    "Save preset",
+                    "Save lighting set",
                     LightingEdit::Save,
                     enabled && !editor.name.trim().is_empty()
                 ),
