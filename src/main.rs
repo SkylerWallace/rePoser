@@ -13,6 +13,9 @@ mod layout;
 mod lighting;
 mod outfits;
 mod path_input;
+mod portrait_bank;
+mod portrait_demo;
+mod portrait_template;
 mod pose_editor;
 mod pose_menu;
 mod scene_timing;
@@ -37,6 +40,35 @@ fn main() {
     let mut args = env::args_os().skip(1);
     let command = args.next();
     let command = command.as_deref().and_then(|value| value.to_str());
+    if command == Some("--portrait-template-worker") {
+        let paths: Vec<_> = args.map(PathBuf::from).collect();
+        if let Err(error) = portrait_bank::run(&paths) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if command == Some("--portrait-template-test") {
+        let paths: Vec<_> = args.map(PathBuf::from).collect();
+        if let Err(error) = portrait_template::run(&paths) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    if matches!(command, Some("--portrait-demo" | "--portrait-demo-replay")) {
+        let args: Vec<_> = args.map(PathBuf::from).collect();
+        let result = if command == Some("--portrait-demo-replay") {
+            portrait_demo::replay(&args)
+        } else {
+            portrait_demo::run(&args)
+        };
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if matches!(
         command,
         Some("--read-scene-timing" | "--extract-scene" | "--list-model-packages")

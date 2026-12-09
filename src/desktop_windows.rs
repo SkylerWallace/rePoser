@@ -98,7 +98,7 @@ pub fn game_active_at(root: &Path) -> io::Result<bool> {
     Ok(!game_pids_at(root)?.is_empty())
 }
 
-fn game_pids_at(root: &Path) -> io::Result<Vec<u32>> {
+pub(crate) fn game_pids_at(root: &Path) -> io::Result<Vec<u32>> {
     let exe = root
         .join(crate::installation::BIN)
         .join("ff7rebirth_.exe")

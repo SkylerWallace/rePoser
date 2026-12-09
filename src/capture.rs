@@ -22,6 +22,8 @@ pub struct Capture {
     pub portrait: bool,
     pub transparent: bool,
     pub shop: bool,
+    pub(crate) full_depth_size: Option<(u32, u32)>,
+    pub(crate) signal_color_ready: bool,
 }
 
 impl Desktop {
@@ -32,14 +34,37 @@ impl Desktop {
         capture: &Capture,
         pose: Option<&Path>,
     ) -> Result<String, String> {
+        self.export_with(
+            scripts,
+            id,
+            capture,
+            pose,
+            Duration::from_millis(120),
+            |_| {},
+        )
+    }
+
+    pub(crate) fn export_with(
+        &self,
+        scripts: &Path,
+        id: &str,
+        capture: &Capture,
+        pose: Option<&Path>,
+        poll_interval: Duration,
+        matched: impl FnOnce(Option<Duration>),
+    ) -> Result<String, String> {
         let depth = scripts.join(format!("studio-depth-{id}.hdr"));
         let clothing = scripts.join(format!("studio-depth-{id}-clothing.hdr"));
         let ready = scripts.join(format!("studio-depth-{id}.ready"));
         let quality = scripts.join(format!("studio-quality-{id}.error"));
+        let color_ready = scripts.join(format!("studio-color-{id}.ready"));
         let result = (|| {
             let source = desktop::screenshot_folder().map_err(|error| error.to_string())?;
-            let until = Instant::now() + Duration::from_secs(45);
+            let start = Instant::now();
+            let until = start + Duration::from_secs(45);
             let since = UNIX_EPOCH + Duration::from_millis(capture.started as u64);
+            let mut color = None;
+            let mut color_wait = None;
             while Instant::now() < until {
                 if let Ok(error) = fs::read_to_string(&quality) {
                     return Err(error);
@@ -53,7 +78,8 @@ impl Desktop {
                 if !status.is_empty() && status != "ok" {
                     return Err(status.to_owned());
                 }
-                if !capture.transparent || status == "ok" {
+                let depth_ready = !capture.transparent || status == "ok";
+                if color.is_none() && (capture.signal_color_ready || depth_ready) {
                     let mut files: Vec<_> = fs::read_dir(&source)
                         .into_iter()
                         .flatten()
@@ -69,6 +95,16 @@ impl Desktop {
                         .collect();
                     files.sort_unstable();
                     if let Some((_, path)) = files.iter().find(|(_, path)| complete_png(path)) {
+                        color = Some(path.clone());
+                        if capture.signal_color_ready {
+                            fs::write(&color_ready, []).map_err(|error| error.to_string())?;
+                            color_wait = Some(start.elapsed());
+                        }
+                    }
+                }
+                if depth_ready {
+                    if let Some(path) = color.as_deref() {
+                        matched(color_wait);
                         let target = if let Some(pose) = pose {
                             desktop::pose_thumbnail_path(pose)
                         } else {
@@ -90,11 +126,11 @@ impl Desktop {
                         return Ok(target.to_string_lossy().into_owned());
                     }
                 }
-                thread::sleep(Duration::from_millis(120));
+                thread::sleep(poll_interval);
             }
             Err("Rebirth did not finish the screenshot.".into())
         })();
-        for file in [ready, depth, clothing, quality] {
+        for file in [ready, depth, clothing, quality, color_ready] {
             let _ = fs::remove_file(file);
         }
         result
@@ -127,7 +163,7 @@ pub fn portrait_crop(width: u32, height: u32) -> (u32, u32, u32) {
     ((width - side) / 2, top, side)
 }
 
-fn save(
+pub(crate) fn save(
     source: &Path,
     depth: &Path,
     clothing: Option<&Path>,
@@ -143,7 +179,23 @@ fn save(
         io::copy(&mut fs::File::open(source)?, &mut output)?;
     } else {
         let image = ImageReader::open(source)?.decode()?.into_rgba8();
-        let (left, top, width, height) = if capture.portrait {
+        let depth_crop = if let Some((width, height)) = capture.full_depth_size {
+            let (left, top, side) = portrait_crop(width, height);
+            if image.dimensions() != (side, side) {
+                return Err(format!(
+                    "Rebirth returned {}×{} instead of the requested {}×{} crop.",
+                    image.width(),
+                    image.height(),
+                    side,
+                    side
+                )
+                .into());
+            }
+            Some((left, top, side, side))
+        } else {
+            None
+        };
+        let (left, top, width, height) = if capture.portrait && depth_crop.is_none() {
             let (x, y, size) = portrait_crop(image.width(), image.height());
             (x, y, size, size)
         } else {
@@ -178,8 +230,10 @@ fn save(
         };
         let mut pixels = imageops::crop_imm(&image, left, top, width, height).to_image();
         let output_image = if capture.transparent {
-            let dimensions = (image.width(), image.height());
-            let crop = (left, top, width, height);
+            let dimensions = capture
+                .full_depth_size
+                .unwrap_or_else(|| image.dimensions());
+            let crop = depth_crop.unwrap_or((left, top, width, height));
             let full = read_depth(depth, dimensions, crop)?;
             let mask: Vec<_> = full.iter().map(|&z| z > 0.0 && z < 4096.0).collect();
             if !mask.contains(&true) || !mask.contains(&false) {
@@ -390,6 +444,8 @@ mod tests {
             portrait: false,
             transparent: true,
             shop: false,
+            full_depth_size: None,
+            signal_color_ready: false,
         };
         save(&source, &depth, None, &target, &capture, false).unwrap();
         let png = image::open(&target).unwrap().into_rgba8();

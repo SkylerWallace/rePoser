@@ -2518,6 +2518,8 @@ impl Studio {
             portrait: self.portrait,
             transparent,
             shop: self.shop_portrait,
+            full_depth_size: None,
+            signal_color_ready: false,
             started: 0,
         };
         let flags = format!(

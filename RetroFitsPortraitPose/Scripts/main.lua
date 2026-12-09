@@ -9,6 +9,7 @@ local snapshotPortraitHeight
 local stagedPreview = false
 local studioPlacement = "stage"
 local previewElevation, previewGroundOffset, previewOffset = 0, 0, 0
+local portraitStageAnchor
 local previewNeedsStageAnchor = false
 local previewGeneration = 0
 local prefix = "[retroFITS portrait] "
@@ -253,7 +254,7 @@ local function spawnPreview(args, staticPose, studio)
     local controller = UEHelpers.GetPlayerController()
     assert(valid(controller), "Load a playable save first")
     local pawn = controller.Pawn
-    local anchor = pawn
+    local anchor = studio and valid(portraitStageAnchor) and portraitStageAnchor or pawn
     if not valid(anchor) and args[6] == "stage" then
         local manager = controller.PlayerCameraManager
         if valid(manager) then anchor = manager.ViewTarget.Target end
@@ -2045,11 +2046,10 @@ if commandPath then
         }
     end
 
-    local function updateStudioPose()
-        local face = studioFace
-        assert(face and valid(previewPoseComponent), "Combined preview is unavailable")
-        local body = preview.SkeletalMeshComponent
-        local output = previewPoseComponent
+    local function updateStudioPose(face, actor, output)
+        face, actor, output = face or studioFace, actor or preview, output or previewPoseComponent
+        assert(face and valid(output), "Combined preview is unavailable")
+        local body = actor.SkeletalMeshComponent
         local function multiply(a, b)
             return {
                 X = a.W*b.X + a.X*b.W + a.Y*b.Z - a.Z*b.Y,
@@ -2151,11 +2151,13 @@ if commandPath then
     studioLightPresets.manual = {}
 
     local parkedPreviews = {}
+    local portraitBatch = false
     local activeSlot = 1
     local groupSide
     local characterSpacing = 155
 
     local function arrangeCharacters(view)
+        if portraitBatch then return 1 end
         if not next(parkedPreviews) and previewOffset == 0 then return 1 end
         local actors = {}
         if valid(preview) then actors[1] = {id = activeSlot, actor = preview, offset = previewOffset} end
@@ -2209,7 +2211,45 @@ if commandPath then
         return #actors
     end
 
-    local function updateStudioCamera()
+    local function portraitHeading(mesh, mode, modelFacing)
+        if mode == "fixed" then return end
+        local function landmark(name)
+            local bone = FName(name)
+            if mesh:GetBoneIndex(bone) >= 0 then return mesh:GetSocketTransform(bone, 0).Translation end
+        end
+        local function heading(dx, dy)
+            if dx * dx + dy * dy > 0.01 then return math.deg(math.atan(dy, dx)) end
+        end
+        local left, right, nose = landmark("L_Eye"), landmark("R_Eye"), landmark("C_Nose_a")
+        local face = left and right and nose and heading(
+            nose.X - (left.X + right.X) / 2, nose.Y - (left.Y + right.Y) / 2)
+        if mode ~= "face_chest" and mode ~= "chest" then return face end
+        local shoulderL, shoulderR = landmark("L_Shoulder_a"), landmark("R_Shoulder_a")
+        local chest = shoulderL and shoulderR and heading(
+            shoulderR.Y - shoulderL.Y, shoulderL.X - shoulderR.X)
+        if mode == "chest" then return chest end
+        if not face or not chest then return face or chest end
+        local difference = (chest - face + 180) % 360 - 180
+        -- Disambiguate the shoulder normal against the face for batch alignment.
+        if modelFacing and math.abs(difference) > 90 then
+            difference = (difference + 360) % 360 - 180
+        end
+        return face + difference / 2
+    end
+
+    local function orientPortraitActor(actor, target)
+        if not target then return nil end
+        local delta = (-target + 180) % 360 - 180
+        if math.abs(delta) > .1 then
+            local origin, rotation = actor:K2_GetActorLocation(), actor:K2_GetActorRotation()
+            assert(actor:K2_TeleportTo(origin, {
+                Pitch = rotation.Pitch, Yaw = rotation.Yaw + delta, Roll = rotation.Roll,
+            }), "Could not orient the portrait model")
+        end
+        return delta
+    end
+
+    local function updateStudioCamera(modelFacing)
         local view = studioCamera
         assert(view and valid(view.actor) and valid(preview), "Preview camera is unavailable")
         local count = arrangeCharacters(view)
@@ -2223,42 +2263,25 @@ if commandPath then
             head = mesh:GetSocketTransform(headBone, 0).Translation
             x, y, z = head.X, head.Y, head.Z - 35
         end
-        local function landmark(name)
-            local bone = FName(name)
-            if mesh:GetBoneIndex(bone) >= 0 then return mesh:GetSocketTransform(bone, 0).Translation end
-        end
-        local function heading(dx, dy)
-            if dx * dx + dy * dy > 0.01 then return math.deg(math.atan(dy, dx)) end
-        end
         view.baseHeading = view.baseHeading or view.heading
-        local target
-        if studioTracking ~= "fixed" then
-            local left, right, nose = landmark("L_Eye"), landmark("R_Eye"), landmark("C_Nose_a")
-            local face
-            if left and right and nose then
-                face = heading(nose.X - (left.X + right.X) / 2, nose.Y - (left.Y + right.Y) / 2)
-            end
-            if studioTracking == "face_chest" or studioTracking == "chest" then
-                -- In Unreal's horizontal plane, forward is perpendicular to
-                -- the anatomical left-to-right shoulder vector.
-                local shoulderL, shoulderR = landmark("L_Shoulder_a"), landmark("R_Shoulder_a")
-                local chest
-                if shoulderL and shoulderR then
-                    chest = heading(shoulderR.Y - shoulderL.Y, shoulderL.X - shoulderR.X)
-                end
-                if studioTracking == "chest" then
-                    target = chest or target
-                elseif face and chest then
-                    target = face + ((chest - face + 180) % 360 - 180) / 2
-                else
-                    target = face or chest or target
-                end
-            else
-                target = face or target
-            end
-        end
+        local target = portraitHeading(mesh, modelFacing and "face_chest" or studioTracking, modelFacing)
         local model = view.modelTransform or zeroModelTransform
+        if modelFacing then
+            if not target then return nil end
+            if modelFacing == "verify" then
+                local camera = view.actor:K2_GetActorLocation()
+                local anchor = head or aim
+                local dx, dy = camera.X - anchor.X, camera.Y - anchor.Y
+                assert(dx * dx + dy * dy > .01, "Could not measure portrait camera heading")
+                local direction = math.deg(math.atan(dy, dx))
+                return math.abs((target - direction + 180) % 360 - 180)
+            end
+            local delta = orientPortraitActor(preview, target)
+            view.heading, view.framed = 0, false
+            return delta
+        end
         target = target and (target - model.yaw) or view.baseHeading
+        if portraitBatch and view.batchFraming then target = 0 end
         local turn = (target - view.heading + 180) % 360 - 180
         view.heading = view.framed and (view.heading + turn * 0.35) or target
         view.framed = true
@@ -2272,7 +2295,8 @@ if commandPath then
         local offsets = view.offsets
         local elevation = view.manualElevation or (style and math.deg(math.atan(style.slope or .045)) or 4)
         elevation = elevation + (offsets and offsets.tilt or 0)
-        local direction = view.heading + view.orbit + (style and style.yaw or 0)
+        local direction = portraitBatch and view.batchFraming and 0
+            or view.heading + view.orbit + (style and style.yaw or 0)
         local yaw = math.rad(direction)
         local pitch = math.rad(elevation)
         local forwardX, forwardY = math.cos(yaw), math.sin(yaw)
@@ -2469,11 +2493,11 @@ if commandPath then
     local studioWindRequested = false
     local savedPose
     local renderSavedPose
-    local function markPhysicsSettling(view)
+    local function markPhysicsSettling(view, actor)
         local clock = StaticFindObject("/Script/Engine.Default__GameplayStatics")
         if valid(clock) and valid(clock.GetRealTimeSeconds) then
-            local world = preview:GetWorld()
-            view.physicsReady = clock:GetRealTimeSeconds(world) + 0.45
+            local world = (actor or preview):GetWorld()
+            view.physicsReady = clock:GetRealTimeSeconds(world) + (view.twoSecondFreeze and 2 or 0.45)
             view.physicsClock, view.physicsWorld = clock, world
         end
     end
@@ -2492,10 +2516,10 @@ if commandPath then
         print(prefix .. "Preview world wind scale " .. (enabled and "1" or "0") .. " on " .. #groups .. " groups\n")
     end
 
-    local function setStudioPhysics(enabled)
-        local view = studioCamera
-        assert(view and valid(preview), "Load a preview first")
-        local body = preview.SkeletalMeshComponent
+    local function setStudioPhysics(enabled, view, actor)
+        view, actor = view or studioCamera, actor or preview
+        assert(view and valid(actor), "Load a preview first")
+        local body = actor.SkeletalMeshComponent
         if not enabled and not valid(view.physics) then return false end
         if not valid(view.physics) then
             local class = StaticFindObject("/Script/KBDRt.SQEX_KBD_Component")
@@ -2505,11 +2529,11 @@ if commandPath then
                 Rotation = {X = 0, Y = 0, Z = 0, W = 1},
                 Scale3D = {X = 1, Y = 1, Z = 1},
             }
-            assert(valid(preview.FinishAddComponent), "Deferred component registration unavailable")
-            local component = preview:AddComponentByClass(class, false, relative, true)
+            assert(valid(actor.FinishAddComponent), "Deferred component registration unavailable")
+            local component = actor:AddComponentByClass(class, false, relative, true)
             assert(valid(component), "Could not create preview Bonamik component")
             view.physics = component
-            preview:FinishAddComponent(component, false, relative)
+            actor:FinishAddComponent(component, false, relative)
             assert(valid(component.SQEX_Bonamik_GetNumGroups), "Bonamik group check unavailable")
             print(prefix .. "Bonamik attached to " .. body:GetFullName() .. "\n")
         end
@@ -2524,7 +2548,7 @@ if commandPath then
             component:SQEX_Bonamik_SetFrozenState(false)
         end
         view.physicsEnabled = enabled and component:SQEX_Bonamik_IsEnable()
-        if view.physicsEnabled then markPhysicsSettling(view) else view.physicsReady = nil end
+        if view.physicsEnabled then markPhysicsSettling(view, actor) else view.physicsReady = nil end
         view.framesAtPosition = 0
         return view.physicsEnabled
     end
@@ -2590,7 +2614,7 @@ if commandPath then
         local clock = StaticFindObject("/Script/Engine.Default__GameplayStatics")
         local world = preview:GetWorld()
         local function tick()
-            if studioCamera ~= view or view.screenshotPending then return end
+            if studioCamera ~= view or (view.screenshotPending and not view.screenshotWarming) then return end
             local ok, failure = pcall(function()
                 if view.physicsPending then
                     local initialized, enabled = pcall(setStudioPhysics, true)
@@ -2605,7 +2629,8 @@ if commandPath then
                     end
                 end
                 local position = valid(previewClip) and body:GetPosition() or 0
-                if position == view.lastPosition and view.framesAtPosition >= 2 and not view.physicsEnabled then return end
+                if position == view.lastPosition and view.framesAtPosition >= 2 and not view.physicsEnabled
+                    and not view.screenshotWarming then return end
                 local frames = position == view.lastPosition and view.framesAtPosition or 0
                 if studioFace then
                     local facePosition = studioFace.component:GetPosition()
@@ -2747,7 +2772,7 @@ if commandPath then
             resumeStudioScene()
             return {}
         end,
-        load = function(mesh, clip, facial)
+        load = function(mesh, clip, facial, deferPhysics)
             assert(mesh, "Select a mesh")
             assert(not facial or facial:match("/([^/]+)_FA%.") == clip:match("/([^/]+)%."),
                 "The facial animation must match the body shot")
@@ -2761,7 +2786,7 @@ if commandPath then
                 studioCamera.modelPath = mesh
                 setStudioLighting(studioLighting)
                 syncStudioAttachments(studioCamera)
-                studioCamera.physicsPending = studioPhysicsRequested
+                studioCamera.physicsPending = studioPhysicsRequested and not deferPhysics
                 startStudioUpdates()
             end)
             if not ok then closeStudio(); error(failure, 0) end
@@ -3341,13 +3366,13 @@ if commandPath then
         return body, seconds, face:match("^AnimSequence (.+)$")
     end
 
-    renderSavedPose = function(pose)
+    renderSavedPose = function(pose, deferPhysics)
         local viewAdjustments = studioViewAdjustments(studioCamera)
         local body, seconds, face = readSavedClip(pose.path)
         local animated = false
         if studioPhysicsRequested and body then
             local ok, failure = pcall(function()
-                studioActions.load(pose.mesh, body, face)
+                studioActions.load(pose.mesh, body, face, deferPhysics)
                 studioActions.seek(tostring(seconds))
             end)
             if not ok then print(prefix .. "Saved pose uses stored bones: " .. tostring(failure) .. "\n") end
@@ -3418,7 +3443,7 @@ if commandPath then
         return result
     end
 
-    studioActions.saved_pose = function(mesh, id, preserveView)
+    studioActions.saved_pose = function(mesh, id, preserveView, deferPhysics)
         assert(mesh and id and id:match("^%d+$"), "Select a mesh and a saved pose")
         if not preserveView then studioActions.close() end
         local pose = {mesh = mesh, path = poseDirectory .. "/studio-pose-" .. id .. ".tsv"}
@@ -3426,7 +3451,7 @@ if commandPath then
         local file = assert(io.open(pose.path, "r"))
         file:close()
         savedPose = pose
-        local ok, result = pcall(renderSavedPose, pose)
+        local ok, result = pcall(renderSavedPose, pose, deferPhysics)
         if not ok then discardSavedPose(); closeStudio(); error(result, 0) end
         return {result}
     end
@@ -3560,7 +3585,7 @@ if commandPath then
         return {}
     end
 
-    local function takeCharacter()
+    local function takeCharacter(keepRig)
         local view = studioCamera
         local slot = {
             actor = preview, clip = previewClip, pose = previewPoseComponent, face = studioFace,
@@ -3572,8 +3597,17 @@ if commandPath then
             rotation = view and view.originalModelRotation, path = view and view.modelPath,
             heading = view and view.baseHeading, attachments = view and view.attachments,
             physics = view and view.physics, physicsEnabled = view and view.physicsEnabled,
+            physicsPending = view and view.physicsPending,
+            physicsReady = view and view.physicsReady,
+            physicsClock = view and view.physicsClock, physicsWorld = view and view.physicsWorld,
+            frozenPhysics = view and view.portraitPhysicsHold == true,
+            twoSecondFreeze = view and view.twoSecondFreeze,
+            physicsMotionSamples = view and view.physicsMotionSamples,
         }
-        if closeStudioCamera then closeStudioCamera() end
+        if keepRig then
+            if view.stopFrameTimer then view.stopFrameTimer() end
+            studioCamera = nil
+        elseif closeStudioCamera then closeStudioCamera() end
         preview, previewClip, previewPoseComponent, studioFace = nil, nil, nil, nil
         savedPose, scenePreview, scrubSession = nil, nil, nil
         previewOutfitPath, previewWardrobes = nil, {}
@@ -3581,24 +3615,194 @@ if commandPath then
         return slot
     end
 
-    local function putCharacter(slot)
+    local function putCharacter(slot, rig)
         preview, previewClip, previewPoseComponent, studioFace = slot.actor, slot.clip, slot.pose, slot.face
         previewOutfitPath, previewWardrobes = slot.outfit, slot.wardrobes
         snapshotPortraitHeight, stagedPreview, previewOffset = slot.height, slot.staged, slot.offset
         previewElevation, previewGroundOffset = slot.elevation, slot.ground
         savedPose, scenePreview, scrubSession = slot.saved, slot.scene, slot.scrub
         assert(valid(preview), "The character is no longer available in this scene")
-        captureMainView({tostring(studioFov), "1", "1", "soft", "1"}, true)
+        if rig then
+            studioCamera = {actor = rig.actor, lights = rig.lights, radii = rig.radii,
+                manualLights = rig.manualLights, heading = 0, orbit = 0}
+        else
+            captureMainView({tostring(studioFov), "1", "1", "soft", "1"}, true)
+        end
         local view = studioCamera
         view.modelPath, view.baseHeading, view.attachments = slot.path, slot.heading, slot.attachments
         view.originalModelRotation = slot.rotation
         view.modelTransform = slot.settings and slot.settings.model
         view.physics, view.physicsEnabled = slot.physics, slot.physicsEnabled
-        view.physicsPending = studioPhysicsRequested and not view.physicsEnabled and not valid(previewPoseComponent)
+        if portraitBatch then
+            view.physicsReady, view.physicsClock, view.physicsWorld = slot.physicsReady, slot.physicsClock, slot.physicsWorld
+            view.twoSecondFreeze, view.physicsMotionSamples = slot.twoSecondFreeze, slot.physicsMotionSamples
+            view.portraitPhysicsHold = slot.frozenPhysics or nil
+            view.physicsFrozenBeforeSelection = slot.frozenPhysics == true
+            view.orientedBeforeSelection = slot.oriented == true
+        end
+        view.physicsPending = not slot.twoSecondFreeze and studioPhysicsRequested
+            and not view.physicsEnabled and not valid(previewPoseComponent)
         applyStudioViewAdjustments(view, slot.settings)
         if not studioPhysicsRequested and view.physicsEnabled then setStudioPhysics(false) end
         setStudioLighting(studioLighting)
         startStudioUpdates()
+    end
+
+    studioActions.batch_stage = function(key, mesh, id, freeze)
+        local slot = tonumber(key)
+        assert(slot and not parkedPreviews[slot] and not valid(preview), "Invalid portrait batch slot")
+        if not portraitBatch then
+            local controller = UEHelpers.GetPlayerController()
+            assert(valid(controller) and valid(controller.PlayerCameraManager), "Portrait stage camera unavailable")
+            portraitStageAnchor = valid(controller.Pawn) and controller.Pawn
+                or controller.PlayerCameraManager.ViewTarget.Target
+        end
+        portraitBatch = true
+        local result = studioActions.saved_pose(mesh, id, false, freeze)
+        studioCamera.twoSecondFreeze = freeze
+        if studioFace then updateStudioPose() end
+        if freeze then
+            studioCamera.physicsPending = studioPhysicsRequested and valid(previewClip)
+        else
+            local turn = updateStudioCamera(true)
+            if turn and math.abs(turn) > .1 and studioCamera.physicsEnabled then markPhysicsSettling(studioCamera) end
+        end
+        if not freeze and studioCamera.physicsPending then
+            -- If registration is still pending, the normal frame update retries on selection.
+            pcall(setStudioPhysics, true)
+        end
+        if valid(preview.PrestreamTextures) then preview:PrestreamTextures(15.0, true, 0) end
+        local parked = takeCharacter()
+        parkedPreviews[slot] = parked
+        parked.actor:SetActorHiddenInGame(true)
+        if freeze then
+            local component = parked.actor.SkeletalMeshComponent
+            local bones, previous = {}, {}
+            for i = 0, component:GetNumBones() - 1 do
+                local bone = component:GetBoneName(i)
+                local name = bone:ToString():lower()
+                if name:find("hair") or name:find("skirt") or name:find("cloth") or name:find("coat") then
+                    bones[#bones + 1] = bone
+                end
+            end
+            parked.physicsMotionSamples = 0
+            local attempts = 0
+            local function stagedHeading()
+                if parked.face and valid(parked.pose) then
+                    updateStudioPose(parked.face, parked.actor, parked.pose)
+                    return portraitHeading(parked.pose, "face_chest", true)
+                end
+                return portraitHeading(component, "face_chest", true)
+            end
+            local function sample()
+                ExecuteInGameThread(function()
+                    if parkedPreviews[slot] ~= parked or not valid(parked.actor) then return end
+                    if not parked.oriented then
+                        local turn = orientPortraitActor(parked.actor, stagedHeading())
+                        if not turn then
+                            attempts = attempts + 1
+                            if attempts < 12 then ExecuteWithDelay(125, sample) end
+                            return
+                        end
+                        if math.abs(turn) > 2 then
+                            attempts = attempts + 1
+                            if attempts < 12 then ExecuteWithDelay(50, sample) end
+                            return
+                        end
+                        parked.oriented = true
+                        attempts = 0
+                    end
+                    if not parked.physicsPending and not parked.physicsEnabled then
+                        parked.ready = true
+                        return
+                    end
+                    if not parked.physicsEnabled then
+                        attempts = attempts + 1
+                        local ok, enabled = pcall(setStudioPhysics, true, parked, parked.actor)
+                        if not ok or (not enabled and attempts >= 12) then
+                            parked.physicsPending = false
+                            print(prefix .. "Parked portrait physics unavailable: "
+                                .. (ok and "no active Bonamik groups" or tostring(enabled)) .. "\n")
+                            parked.ready = true
+                            return
+                        end
+                        if not enabled then
+                            ExecuteWithDelay(125, sample)
+                            return
+                        end
+                    end
+                    parked.physicsPending = false
+                    if not valid(parked.physics) or not parked.physicsReady then return end
+                    local moved = false
+                    for _, bone in ipairs(bones) do
+                        local t = component:GetSocketTransform(bone, 2).Translation
+                        local name = bone:ToString()
+                        local prior = previous[name]
+                        if prior and math.abs(t.X - prior.X) + math.abs(t.Y - prior.Y) + math.abs(t.Z - prior.Z) > .01 then
+                            moved = true
+                        end
+                        previous[name] = {X = t.X, Y = t.Y, Z = t.Z}
+                    end
+                    if moved then parked.physicsMotionSamples = parked.physicsMotionSamples + 1 end
+                    if parked.physicsClock:GetRealTimeSeconds(parked.physicsWorld) >= parked.physicsReady then
+                        parked.physics:SQEX_Bonamik_SetFrozenState(true)
+                        parked.frozenPhysics = true
+                        local heading = stagedHeading()
+                        if not heading or math.abs((heading + 180) % 360 - 180) > 8 then
+                            if parked.reoriented then
+                                parked.failure = "Staged portrait lost its facing after physics settled"
+                                return
+                            end
+                            parked.reoriented = true
+                            setStudioPhysics(false, parked, parked.actor)
+                            parked.oriented, parked.frozenPhysics, parked.physicsPending = nil, nil, true
+                            ExecuteWithDelay(25, sample)
+                            return
+                        end
+                        parked.ready = true
+                    else
+                        ExecuteWithDelay(125, sample)
+                    end
+                end)
+            end
+            ExecuteWithDelay(250, sample)
+        end
+        return result
+    end
+    studioActions.batch_stage_frozen = function(key, mesh, id)
+        return studioActions.batch_stage(key, mesh, id, true)
+    end
+
+    studioActions.batch_select = function(key)
+        local index = tonumber(key)
+        local slot = assert(parkedPreviews[index], "Portrait model has not been staged")
+        assert(not slot.failure, slot.failure)
+        if slot.twoSecondFreeze and not slot.ready then return {"waiting"} end
+        local rig = studioCamera
+        if rig and valid(preview) then
+            assert(not rig.screenshotPending, "Wait for the current portrait")
+            local previous = takeCharacter(true)
+            parkedPreviews[activeSlot] = previous
+            previous.actor:SetActorHiddenInGame(true)
+        end
+        activeSlot = index
+        putCharacter(slot, rig)
+        parkedPreviews[index] = nil
+        local view = studioCamera
+        if studioFace then updateStudioPose() end
+        local turn = not view.twoSecondFreeze and updateStudioCamera(true)
+        if turn and math.abs(turn) > .1 and view.physicsEnabled then markPhysicsSettling(view) end
+        view.batchFraming = true
+        updateStudioCamera()
+        if view.twoSecondFreeze then
+            local angle = updateStudioCamera("verify")
+            assert(angle and angle <= 12, angle
+                and string.format("Staged portrait lost its facing before reveal (%.1f degrees)", angle)
+                or "Staged portrait landmarks unavailable before reveal")
+        end
+        slot.actor:SetActorHiddenInGame(false)
+        if valid(slot.actor.PrestreamTextures) then slot.actor:PrestreamTextures(7.0, true, 0) end
+        return {}
     end
 
     local function destroyCharacter(slot)
@@ -3624,6 +3828,47 @@ if commandPath then
             os.remove(slot.saved.path)
             os.remove(slot.saved.path .. ".metadata.tsv")
         end
+    end
+
+    studioActions.batch_retire = function()
+        assert(portraitBatch and valid(preview) and studioCamera
+            and not studioCamera.screenshotPending, "No completed portrait model to retire")
+        local rig = studioCamera
+        destroyCharacter(takeCharacter(true))
+        studioCamera = {actor = rig.actor, lights = rig.lights, radii = rig.radii,
+            manualLights = rig.manualLights, heading = 0, orbit = 0}
+        return {}
+    end
+
+    local function appendPortraitModel(key, mesh, id, freeze)
+        -- The saved-pose loader uses a temporary rig. Its cleanup restores the
+        -- shared camera, which stays alive across the refill.
+        local rig, restore = studioCamera, closeStudioCamera
+        studioCamera, closeStudioCamera, mainCaptureActive = nil, nil, false
+        local ok, result = pcall(studioActions.batch_stage, key, mesh, id, freeze)
+        if not ok then pcall(closeStudio) end
+        studioCamera, closeStudioCamera, mainCaptureActive = rig, restore, true
+        if not ok then error(result, 0) end
+        return result
+    end
+    studioActions.batch_refill = function(key, mesh, id)
+        studioActions.batch_retire()
+        return appendPortraitModel(key, mesh, id)
+    end
+    studioActions.batch_append_frozen = function(key, mesh, id)
+        return appendPortraitModel(key, mesh, id, true)
+    end
+    studioActions.batch_release = function(keys)
+        for key in (keys or ""):gmatch("%d+") do
+            local index = tonumber(key)
+            if index == activeSlot then studioActions.batch_retire()
+            else
+                local slot = assert(parkedPreviews[index], "Completed portrait model is missing")
+                parkedPreviews[index] = nil
+                destroyCharacter(slot)
+            end
+        end
+        return {}
     end
 
     local function refreshCharacterCamera()
@@ -3731,7 +3976,7 @@ if commandPath then
         return {}
     end
 
-    local function captureStudioDepth(view, manager, width, height, id, takeColor, clothingOnly, silhouette)
+    local function captureStudioDepth(view, manager, width, height, id, takeColor, clothingOnly, silhouette, waitForColor)
         local world = preview:GetWorld()
         local captureClass = StaticFindObject("/Script/Engine.SceneCapture2D")
         local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
@@ -3815,6 +4060,32 @@ if commandPath then
                 assert(ready:write(exported and "ok" or tostring(reason):gsub("[\r\n]", " "), "\n"))
                 assert(ready:close())
             end
+            if waitForColor then
+                -- The desktop checks the PNG has finished writing. Its marker
+                -- lets us keep the UI hidden and the pose frozen through color.
+                local marker = poseDirectory .. "/studio-color-" .. id .. ".ready"
+                local clock = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+                local deadline = clock:GetRealTimeSeconds(world) + 30
+                local function wait()
+                    ExecuteInGameThread(function()
+                        if studioCamera ~= view or not valid(world) then
+                            if valid(actor) then actor:K2_DestroyActor() end
+                            return
+                        end
+                        local color = io.open(marker, "rb")
+                        if color then
+                            color:close()
+                            complete(pcall(exportDepth, ""))
+                        elseif clock:GetRealTimeSeconds(world) >= deadline then
+                            complete(false, "Rebirth did not finish the color screenshot before depth export.")
+                        else
+                            ExecuteWithDelay(25, wait)
+                        end
+                    end)
+                end
+                ExecuteWithDelay(25, wait)
+                return
+            end
             ExecuteWithDelay(1000, function()
                 ExecuteInGameThread(function()
                     local exported, reason = pcall(function()
@@ -3891,6 +4162,7 @@ if commandPath then
                 end
             end
             view.restoreScreenshotQuality, view.qualityShotId, view.screenshotPending = nil, nil, nil
+            view.screenshotWarming = nil
             if #problems > 0 then
                 local message = "Could not restore screenshot quality: " .. table.concat(problems, "; ")
                 print(prefix .. message .. "\n")
@@ -4060,6 +4332,8 @@ if commandPath then
             function()
                 local parked = parkedPreviews
                 parkedPreviews, activeSlot, groupSide = {}, 1, nil
+                portraitBatch = false
+                portraitStageAnchor = nil
                 previewWardrobes = {}
                 for _, slot in pairs(parked) do
                     local ok, failure = pcall(destroyCharacter, slot)
@@ -4149,6 +4423,7 @@ if commandPath then
         local flags = multiplier or "2"
         local scale = tonumber(flags:match("^%d+"))
         local highScale = flags:find(":max", 1, true)
+        local waitForColor = portraitBatch and flags:find(":ready", 1, true)
         local hideUi = not flags:find(":show", 1, true)
         local solo = flags:find(":solo", 1, true) and next(parkedPreviews) ~= nil
         assert(scale == 1 or scale == 2 or scale == 4, "Screenshot scale must be 1, 2, or 4")
@@ -4163,6 +4438,13 @@ if commandPath then
         local view, world = studioCamera, preview:GetWorld()
         assert(not view.screenshotPending, "A screenshot is already in progress")
         local width, height
+        local cropX, cropY, cropSize
+        if viewport then
+            local dimensions, x, y, size = viewport:match("^(%d+,%d+):crop,(%d+),(%d+),(%d+)$")
+            if dimensions then
+                viewport, cropX, cropY, cropSize = dimensions, tonumber(x), tonumber(y), tonumber(size)
+            end
+        end
         local clothingOnly = viewport and viewport:sub(-5) == ":shop"
         local silhouette = viewport and viewport:sub(-11) == ":silhouette"
         if clothingOnly then viewport = viewport:sub(1, -6) end
@@ -4175,13 +4457,21 @@ if commandPath then
                 "The depth target is too large for Rebirth. Choose a lower screenshot multiplier.")
         end
         local function takeColor()
-            system:ExecuteConsoleCommand(world, "HighResShot " .. scale, controller)
+            local command = "HighResShot " .. scale
+            if cropSize then
+                assert(cropSize > 0 and cropX + cropSize <= width * scale and cropY + cropSize <= height * scale,
+                    "The portrait crop does not fit the screenshot")
+                command = string.format("HighResShot %dx%d %d %d %d %d",
+                    width * scale, height * scale, cropX, cropY, cropSize, cropSize)
+            end
+            system:ExecuteConsoleCommand(world, command, controller)
         end
         local function capture()
             local ok, failure = pcall(function()
                 if hideUi then hideScreenshotUi(view, controller, id) end
                 if width then
-                    captureStudioDepth(view, controller.PlayerCameraManager, width * scale, height * scale, id, takeColor, clothingOnly, silhouette)
+                    captureStudioDepth(view, controller.PlayerCameraManager, width * scale, height * scale, id,
+                        takeColor, clothingOnly, silhouette, waitForColor and not clothingOnly and not silhouette)
                 else
                     takeColor()
                     if view.restoreScreenshotUi then
@@ -4230,14 +4520,71 @@ if commandPath then
             end)
             if not ok then restore(); error(failure, 0) end
         end
-        if highScale then
+        if portraitBatch and not highScale then
+            view.screenshotPending, view.screenshotWarming = true, true
+            local checks = 0
+            local function settle()
+                ExecuteInGameThread(function()
+                    if studioCamera ~= view or not view.screenshotWarming then return end
+                    local ok, failure = pcall(function()
+                        local angle = updateStudioCamera("verify")
+                        local ready = (view.observedFrames or 0) >= 3 and not view.physicsPending and (not view.physicsReady
+                            or view.physicsClock:GetRealTimeSeconds(view.physicsWorld) >= view.physicsReady)
+                        if not ready or not angle or angle > 12 then
+                            checks = checks + 1
+                            assert(checks <= (view.twoSecondFreeze and 200 or 80), angle
+                                and string.format("Portrait did not settle facing the rig (%.1f degrees)", angle)
+                                or "The face and shoulder landmarks were unavailable")
+                            if angle and angle > 12 and ready then
+                                assert(not view.twoSecondFreeze,
+                                    string.format("Staged portrait changed facing at handoff (%.1f degrees)", angle))
+                                updateStudioCamera(true)
+                                updateStudioCamera()
+                                if view.physicsEnabled then markPhysicsSettling(view) end
+                            end
+                            ExecuteWithDelay(25, settle)
+                            return
+                        end
+                        local measurement = assert(io.open(poseDirectory .. "/studio-portrait-angle-" .. id .. ".txt", "w"))
+                        measurement:write(string.format("%.3f", angle))
+                        if view.twoSecondFreeze then
+                            if view.physicsEnabled and valid(view.physics) and not view.portraitPhysicsHold then
+                                view.physics:SQEX_Bonamik_SetFrozenState(true)
+                                view.portraitPhysicsHold = true
+                            end
+                            measurement:write(string.format("\t%s\t%d\t%s\t%s",
+                                tostring(view.portraitPhysicsHold == true), view.physicsMotionSamples or 0,
+                                tostring(view.physicsFrozenBeforeSelection == true),
+                                tostring(view.orientedBeforeSelection == true)))
+                        end
+                        measurement:close()
+                        view.screenshotWarming = nil
+                        capture()
+                    end)
+                    if not ok then
+                        view.screenshotPending, view.screenshotWarming = nil, nil
+                        reportCaptureFailure(failure)
+                    end
+                end)
+            end
+            ExecuteWithDelay(25, settle)
+        elseif highScale then
             assert(id and id:match("^%d+$"), "Invalid Max settings capture request")
             local restore = startMaxScreenshotQuality(view, system, world, controller, id)
             view.screenshotPending = true
+            view.screenshotWarming = portraitBatch or nil
             ExecuteWithDelay(1500, function()
                 ExecuteInGameThread(function()
                     if studioCamera ~= view or view.qualityShotId ~= id then return end
-                    local ok, failure = pcall(capture)
+                    view.screenshotWarming = nil
+                    local ok, failure = pcall(function()
+                        if portraitBatch then
+                            assert(not view.physicsPending and (not view.physicsReady
+                                or view.physicsClock:GetRealTimeSeconds(view.physicsWorld) >= view.physicsReady),
+                                "Portrait physics is still settling")
+                        end
+                        capture()
+                    end)
                     if not ok then
                         local message = restore() or tostring(failure)
                         print(prefix .. message .. "\n")

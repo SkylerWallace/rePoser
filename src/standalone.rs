@@ -139,6 +139,14 @@ impl Session {
     fn dll(&self) -> PathBuf {
         self.runtime.join("UE4SS.dll")
     }
+
+    fn retrofits_runtime(&self, module: &Path) -> Option<PathBuf> {
+        let local = std::env::var_os("LOCALAPPDATA")?;
+        let runtime = PathBuf::from(local)
+            .join("retroFITS/Portraits/runtime")
+            .join(self.runtime.file_name()?);
+        same_file(module, &runtime.join("UE4SS.dll")).then_some(runtime)
+    }
 }
 
 fn image_path(process: HANDLE) -> io::Result<PathBuf> {
@@ -163,6 +171,16 @@ pub fn connected(home: &Path, root: &Path) -> io::Result<Option<Bridge>> {
     let Some(session) = Session::find(home, root, 0)? else {
         return Ok(None);
     };
+    if let Some(module) = ue4ss_module(session.pid)?
+        && let Some(runtime) = session.retrofits_runtime(&module.path)
+    {
+        let bridge = Bridge::new(runtime.join(SCRIPTS));
+        if runtime.join("bridge-ready").is_file() && bridge.installed() {
+            write_launcher(bridge.folder())?;
+            return Ok(Some(bridge));
+        }
+        return Ok(None);
+    }
     if !session.runtime.join("bridge-ready").is_file() {
         return Ok(None);
     }
@@ -191,6 +209,12 @@ pub fn attach(home: &Path, root: &Path) -> io::Result<Bridge> {
         .ok_or_else(|| io::Error::other("Start Rebirth and load a save before attaching."))?;
     let _lock = AttachLock::acquire(session.pid)?;
     if let Some(module) = ue4ss_module(session.pid)? {
+        if let Some(runtime) = session.retrofits_runtime(&module.path) {
+            let bridge = Bridge::new(runtime.join(SCRIPTS));
+            wait_for_bridge(&bridge, Duration::from_secs(30))?;
+            write_launcher(bridge.folder())?;
+            return Ok(bridge);
+        }
         if !same_file(&module.path, &session.dll()) {
             let folder = shared_bridge_folder(home, root)?;
             let bridge = Bridge::new(folder);
@@ -248,7 +272,9 @@ pub fn existing_mods(home: &Path, root: &Path) -> io::Result<Option<PathBuf>> {
     if let Some(session) = Session::find(home, root, 0)?
         && let Some(module) = ue4ss_module(session.pid)?
     {
-        if same_file(&module.path, &session.dll()) {
+        if same_file(&module.path, &session.dll())
+            || session.retrofits_runtime(&module.path).is_some()
+        {
             return Ok(None);
         }
         return Ok(module.path.parent().map(mods_path));
