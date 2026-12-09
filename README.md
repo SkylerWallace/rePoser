@@ -46,7 +46,9 @@ Build with Rust 1.88 or newer and a sibling sk-iced checkout. Supply the local U
 
 - Place a compatible UE4SS runtime ZIP named `reposer-ue4ss.zip` in the repository root. The file is ignored by Git and survives `cargo clean`. To use a bundle stored elsewhere, set `REPOSER_UE4SS_BUNDLE` to its absolute path. Include `UE4SS.dll`, `UE4SS-settings.ini`, `VTableLayout.ini`, `UE4SS_Signatures/`, `Mods/shared/`, the runtime notices, and the x64 Microsoft redistributables under VC143/ at the ZIP root. Include vcruntime140.dll, msvcp140_atomic_wait.dll, and msvcp140_codecvt_ids.dll in VC143/. For the tested 1.005 configuration, include `Mods/UE4SS1005Fix/dlls/main.dll`. rePoser adds its bridge and mod load list.
 
-Set RUSTFLAGS to -C target-feature=+crt-static and run `cargo build --release --locked`. The result is `target/release/rePoser.exe`. Release builds require a valid runtime bundle. Debug builds and default-profile unit tests can run without it. Compressed archive extraction requires the Oodle decoder.
+Set `RUSTFLAGS` to `-C target-feature=+crt-static` and run `cargo build --release --locked`. The result is `target/release/rePoser.exe`. Debug builds and default-profile unit tests can run without the UE4SS ZIP.
+
+To rebuild the separate CUE4Parse download, run `./tools/cue4parse-export/package.ps1` with the .NET 10 SDK. It produces `reposer-cue4parse.zip` with the Windows export helper and its runtime. Render in Blender gets the exporter and Tifa's studio face pack from [GitHub Releases](https://github.com/SkylerWallace/rePoser/releases/tag/blender-assets-v1) on first use. Update the release URL, sizes, and SHA-256 hashes in `src/blender_assets.rs` when publishing a new asset release.
 
 To choose a different game installation from the command line, pass its folder to the app.
 

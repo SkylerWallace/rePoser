@@ -81,6 +81,7 @@ preferences! {
     show_frame: bool = true,
     remove_background: bool = true,
     screenshot_directory: String = String::new(),
+    blender_executable: String = String::new(),
     remake_directory: String = String::new(),
     revelations_directory: String = String::new(),
 }
@@ -369,6 +370,7 @@ mod tests {
             show_frame: false,
             remove_background: false,
             screenshot_directory: r"D:\Exports\Screenshots".into(),
+            blender_executable: r"E:\Apps\Blender\blender.exe".into(),
             remake_directory: r"E:\Games\Remake".into(),
             revelations_directory: r"E:\Games\Revelations".into(),
         };

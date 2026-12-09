@@ -18,7 +18,7 @@ ureq = "=2.12.1"
 tempfile = "3"
 walkdir = "2"
 winreg = "0.55"
-zip = { version = "2.4", default-features = false, features = ["deflate"] }
+zip = { version = "2.4", default-features = false, features = ["deflate", "zstd"] }
 glam = "=0.25.0"
 oodle_loader = { path = "vendor/oodle_loader" }
 retoc = { git = "https://github.com/trumank/retoc" }
@@ -28,7 +28,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Secu
 
 [build-dependencies]
 find-msvc-tools = "0.1"
-zip = { version = "2.4", default-features = false, features = ["deflate"] }
+zip = { version = "2.4", default-features = false, features = ["deflate", "zstd"] }
 
 [patch.crates-io]
 iced_tiny_skia = { path = "../sk-iced/renderer/iced_tiny_skia" }

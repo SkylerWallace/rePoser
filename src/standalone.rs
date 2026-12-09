@@ -260,6 +260,18 @@ pub fn existing_mods(home: &Path, root: &Path) -> io::Result<Option<PathBuf>> {
         .map(|folder| mods_path(&folder)))
 }
 
+pub fn blender_mapping_path(home: &Path, root: &Path) -> io::Result<PathBuf> {
+    let session = Session::find(home, root, 0)?
+        .ok_or_else(|| io::Error::other("Rebirth is no longer running."))?;
+    let module = ue4ss_module(session.pid)?
+        .ok_or_else(|| io::Error::other("The UE4SS runtime is unavailable."))?;
+    module
+        .path
+        .parent()
+        .map(|runtime| runtime.join("Mappings.usmap"))
+        .ok_or_else(|| io::Error::other("Could not locate the UE4SS runtime folder."))
+}
+
 fn mods_path(runtime: &Path) -> PathBuf {
     // Older Rebirth builds accept a single ModsFolderPath override.
     if let Ok(settings) = fs::read_to_string(runtime.join("UE4SS-settings.ini")) {

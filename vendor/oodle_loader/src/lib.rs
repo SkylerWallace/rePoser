@@ -186,7 +186,7 @@ fn verified_file(path: &Path) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn fetch_oodle() -> Result<PathBuf> {
+pub fn library_path() -> Result<PathBuf> {
     let cache = CACHE_DIR
         .get()
         .filter(|path| path.is_absolute())
@@ -311,7 +311,7 @@ impl Oodle {
 static OODLE: OnceLock<Option<Oodle>> = OnceLock::new();
 
 fn load_oodle() -> Result<Oodle> {
-    let path = fetch_oodle()?;
+    let path = library_path()?;
     unsafe {
         let library = libloading::Library::new(path)?;
         Oodle::new(library)

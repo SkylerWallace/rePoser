@@ -191,6 +191,8 @@ pub enum Action {
     Transparent(bool),
     ShopPortrait,
     Screenshot,
+    ChooseBlender,
+    BlenderPortrait,
 }
 
 #[derive(Debug, Clone)]
@@ -202,6 +204,8 @@ pub enum JobResult {
     Meshes(usize, Result<(bool, Vec<Outfit>), String>),
     Folder(Folder, Option<PathBuf>),
     Export(String, Option<PathBuf>, Result<String, String>),
+    BlenderExecutable(Option<PathBuf>),
+    BlenderPortrait(Result<crate::blender::PortraitResult, String>),
 }
 
 enum Effect {
@@ -218,6 +222,7 @@ enum Effect {
     CheckBridge,
     Saved(PathBuf, bool),
     EditorSample,
+    BlenderSample(crate::blender::Portrait),
     EditorPreview(String),
     Save(PathBuf, bool),
     Screenshot(Capture, Option<PathBuf>),
@@ -298,6 +303,7 @@ pub struct Studio {
     thumbnail_batch: Option<ThumbnailBatch>,
     updated_thumbnails: BTreeMap<PathBuf, iced::widget::image::Handle>,
     pub editor_supported: bool,
+    blender_sample_supported: bool,
     lease: Option<Lease>,
     desktop: Desktop,
     frame: Option<Frame>,
@@ -371,6 +377,9 @@ pub struct Studio {
     pub saved_selected_directory: Option<PathBuf>,
     pub pose_folder: PathBuf,
     pub screenshot_folder: PathBuf,
+    detected_blender: Option<PathBuf>,
+    blender_override: PathBuf,
+    pub blender_working: bool,
     pub poses: Vec<SavedPose>,
     pub selected_pose: Option<SavedPose>,
     pub pose_menu: PoseMenu,
@@ -425,6 +434,7 @@ impl Studio {
             thumbnail_batch: None,
             updated_thumbnails: BTreeMap::new(),
             editor_supported: false,
+            blender_sample_supported: false,
             lease: None,
             desktop,
             frame: None,
@@ -498,6 +508,9 @@ impl Studio {
             saved_selected_directory: None,
             pose_folder,
             screenshot_folder,
+            detected_blender: crate::blender::detect(),
+            blender_override: PathBuf::new(),
+            blender_working: false,
             poses: Vec::new(),
             selected_pose: None,
             pose_menu: PoseMenu::default(),
@@ -545,6 +558,7 @@ impl Studio {
         } else {
             PathBuf::from(&p.screenshot_directory)
         };
+        self.blender_override = PathBuf::from(&p.blender_executable);
         self.lighting_editor.directory = if p.lighting_directory.is_empty() {
             output.join("Lighting")
         } else {
@@ -616,6 +630,7 @@ impl Studio {
             p.saved_poses_directory = self.saved_folder.to_string_lossy().into_owned();
         }
         p.screenshot_directory = self.screenshot_folder.to_string_lossy().into_owned();
+        p.blender_executable = self.blender_override.to_string_lossy().into_owned();
         p.world_placement = self.world_placement;
         p.follow = self.tracking;
         p.capture_pose_thumbnail = self.capture_pose_thumbnail;
@@ -649,6 +664,16 @@ impl Studio {
 
     pub fn busy(&self) -> bool {
         self.busy_with(|effect| !matches!(effect, Effect::None))
+    }
+
+    pub fn blender_executable(&self) -> Option<&std::path::Path> {
+        if self.blender_override.is_file() && self.blender_override.is_absolute() {
+            Some(&self.blender_override)
+        } else {
+            self.detected_blender
+                .as_deref()
+                .filter(|path| path.is_file())
+        }
     }
 
     pub fn busy_except_pose_updates(&self) -> bool {
@@ -950,6 +975,7 @@ impl Studio {
                 Effect::CharacterTab { .. } => Some("Switching character…"),
                 Effect::Saved(..) => Some("Loading saved pose…"),
                 Effect::EditorSample => Some("Reading preview bones…"),
+                Effect::BlenderSample(_) => Some("Sampling the pose for Blender…"),
                 Effect::Save(..) => Some("Saving pose…"),
                 Effect::Screenshot(_, Some(_)) => Some("Capturing pose thumbnail…"),
                 Effect::Screenshot(..) => Some("Capturing screenshot…"),
@@ -1410,6 +1436,77 @@ impl Studio {
                 if let Err(error) = self.screenshot() {
                     self.notice = error;
                 }
+            }
+            Action::ChooseBlender if !self.blender_working => {
+                self.blender_working = true;
+                let directory = self
+                    .blender_executable()
+                    .and_then(std::path::Path::parent)
+                    .map(std::path::Path::to_owned);
+                return desktop::worker(
+                    move || {
+                        let mut dialog = rfd::FileDialog::new()
+                            .set_title("Choose Blender executable")
+                            .add_filter("Executable", &["exe"])
+                            .set_file_name("blender.exe");
+                        if let Some(directory) = directory {
+                            dialog = dialog.set_directory(directory);
+                        }
+                        JobResult::BlenderExecutable(dialog.pick_file())
+                    },
+                    Message::Job,
+                );
+            }
+            Action::BlenderPortrait
+                if self.active && self.in_shot && !self.busy() && !self.blender_working =>
+            {
+                if !self.blender_sample_supported {
+                    self.notice =
+                        "Restart Rebirth with the updated rePoser bridge to render in Blender."
+                            .into();
+                    return Task::none();
+                }
+                let Some(exe) = self.blender_executable().map(std::path::Path::to_owned) else {
+                    self.notice = "Choose Blender to render a Blender portrait.".into();
+                    return Task::none();
+                };
+                let mapping = crate::setup::app_data_dir().and_then(|home| {
+                    crate::standalone::blender_mapping_path(&home, &self.desktop.game)
+                });
+                let mapping = match mapping {
+                    Ok(mapping) => mapping,
+                    Err(error) => {
+                        self.notice = error.to_string();
+                        return Task::none();
+                    }
+                };
+                const BLENDER_CHARACTERS: [&str; CHARACTERS.len()] = [
+                    "cloud",
+                    "barret",
+                    "tifa",
+                    "aerith",
+                    "red",
+                    "yuffie",
+                    "cait-sith",
+                    "zack",
+                    "sephiroth",
+                    "vincent",
+                    "cid",
+                ];
+                let portrait = crate::blender::Portrait {
+                    exe,
+                    mapping,
+                    game: self.desktop.game.clone(),
+                    folder: self.screenshot_folder.clone(),
+                    character: BLENDER_CHARACTERS[self.character],
+                };
+                self.playing = false;
+                self.finish_seek();
+                self.enqueue(
+                    "blender_sample",
+                    String::new(),
+                    Effect::BlenderSample(portrait),
+                );
             }
             _ => {}
         }
@@ -2296,6 +2393,35 @@ impl Studio {
                 }
                 self.enqueue("screenshot_done", id, Effect::None);
             }
+            JobResult::BlenderExecutable(path) => {
+                self.blender_working = false;
+                if let Some(path) = path {
+                    if path.is_absolute()
+                        && path.is_file()
+                        && path
+                            .file_name()
+                            .is_some_and(|name| name.eq_ignore_ascii_case("blender.exe"))
+                    {
+                        self.blender_override = path;
+                    } else {
+                        self.notice = "Choose an existing blender.exe file.".into();
+                    }
+                }
+            }
+            JobResult::BlenderPortrait(result) => {
+                self.blender_working = false;
+                self.notice = match result {
+                    Ok(portrait) => {
+                        let mut notice = format!("Saved {}", portrait.path.display());
+                        if let Some(warning) = portrait.studio_warning {
+                            notice.push_str(". ");
+                            notice.push_str(&warning);
+                        }
+                        notice
+                    }
+                    Err(error) => error,
+                };
+            }
             _ => {}
         }
     }
@@ -2447,7 +2573,7 @@ impl Studio {
         }
         if let Some(request) = &self.request {
             let result = self.bridge.reply(&request.id).or_else(|| {
-                let timeout = if request.command.action == "play" {
+                let timeout = if matches!(request.command.action, "play" | "blender_sample") {
                     60
                 } else {
                     12
@@ -2586,6 +2712,10 @@ impl Studio {
                         Ok(format!(" {id}"))
                     }
                     Effect::EditorSample => Ok(format!(" {id}")),
+                    Effect::BlenderSample(portrait) => {
+                        let mapping = if portrait.needs_mapping() { " map" } else { "" };
+                        Ok(format!(" {id}{mapping}"))
+                    }
                     Effect::Save(..) => Ok(format!(" studio-{id}")),
                     Effect::Screenshot(..) => Ok(format!(" {id}")),
                     _ => Ok(String::new()),
@@ -2707,6 +2837,8 @@ impl Studio {
                 self.manual_lighting_supported =
                     detail.lines().any(|line| line == "manual_lighting_v1");
                 self.editor_supported = detail.lines().any(|line| line == "pose_editor_v2");
+                self.blender_sample_supported =
+                    detail.lines().any(|line| line == "blender_sample_v2");
                 self.title_menu_supported = detail.lines().any(|line| line == "title_menu_v1");
                 self.outfit_options_supported =
                     detail.lines().any(|line| line == "outfit_options_v1");
@@ -2852,6 +2984,41 @@ impl Studio {
                     }
                     Err(error) => format!("Could not read preview bones. {error}"),
                 };
+            }
+            Effect::BlenderSample(portrait) => {
+                let path = self.bridge.folder().join(format!("studio-pose-{id}.tsv"));
+                let snapshot = fs::read_to_string(&path);
+                let _ = fs::remove_file(path);
+                let mut lines = detail.lines();
+                let mesh = lines.next().filter(|mesh| valid_object(mesh));
+                if let Some(time) = lines.next().filter(|line| !line.is_empty()) {
+                    self.read_time(time);
+                }
+                let view = lines.next();
+                match (mesh, snapshot, view) {
+                    (Some(mesh), Ok(snapshot), Some(view)) => {
+                        self.blender_working = true;
+                        self.notice = "Exporting the preview and rendering it in Blender…".into();
+                        let mesh = mesh.to_owned();
+                        let view = view.to_owned();
+                        let attachments: Vec<_> = lines.map(str::to_owned).collect();
+                        return desktop::worker(
+                            move || {
+                                JobResult::BlenderPortrait(portrait.render(
+                                    &mesh,
+                                    &attachments,
+                                    &snapshot,
+                                    &view,
+                                ))
+                            },
+                            Message::Job,
+                        );
+                    }
+                    (_, Err(error), _) => {
+                        self.notice = format!("Could not read preview bones. {error}")
+                    }
+                    _ => self.notice = "Could not read the preview mesh and camera.".into(),
+                }
             }
             Effect::EditorPreview(_) => {
                 self.editor_applied = true;

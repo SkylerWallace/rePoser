@@ -6,6 +6,14 @@ Open rePoser once to register its executable with the bridge. Press **Ctrl+Alt+F
 
 Poses and screenshots save to `Documents\rePoser` by default. The **Save to** buttons let you choose separate folders.
 
+With a pose visible, click **Render in Blender** in the Screenshot panel. rePoser samples the live pose and viewing angle, exports the character mesh and visible skeletal attachments, and saves a transparent 1024 × 1024 PNG with Blender's portrait framing and lighting.
+
+Tifa uses the original portrait studio's eyes, lashes, and lip shading where the outfit's UVs match. Face slots with different UVs keep their exported materials.
+
+rePoser checks Windows App Paths, PATH, and the standard Blender Foundation install folders for Blender. Use **Choose Blender** or **Change Blender** for a portable installation. The first Blender render downloads the CUE4Parse exporter and its .NET runtime from GitHub Releases. The first Tifa render also downloads her studio face pack. rePoser verifies each download and caches it under `%LOCALAPPDATA%\rePoser\resources`. Cached assets work offline. If the face pack is unavailable, Tifa renders with her exported materials.
+
+rePoser imports through Blender's built-in glTF importer. The first render in a new UE4SS session generates a mapping from the running game if the session has none. Restart Rebirth after updating the rePoser bridge.
+
 1. Choose a character and open **Animations**. **Cutscenes** lists scenes with an indexed body clip and timing package for that character. **Gameplay** lists stock animation clips, including idle, movement, and combat. Search for `idle`, `combat`, or a clip name, then select a clip to preview it on a compatible outfit.
 2. Choose an outfit under **Character model** or select an animation to load it. Changing the model for the current character immediately refreshes the loaded animation or saved pose at the same position. The picker includes stock outfits, paths declared in installed outfit profiles, recognized standalone meshes in mounted plugin archives, and matching meshes already loaded in Rebirth. You can paste a compatible mesh’s Unreal object path. Tifa’s default outfit includes her Leather Gloves.
 3. Use **Play/Pause** or drag the timeline to update the pose as you scrub. Gameplay clips use their own timeline and support pose capture. Use **−** and **+** to step by the value in **Step (s)**, which defaults to 0.2 seconds. rePoser sends the latest position as the game can process it. Moving into a new shot can require loading its animation. Orange marks show where the timeline skips ahead. Enable **Full Scene** to include the gaps in the original cutscene. The original cutscene time is displayed in both modes. Body and face switch at the authored section boundaries.

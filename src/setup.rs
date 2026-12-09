@@ -215,7 +215,7 @@ impl App {
                 ) | Message::Job(crate::workflow::JobResult::Folder(
                     crate::workflow::Folder::Screenshot,
                     Some(_)
-                ))
+                ) | crate::workflow::JobResult::BlenderExecutable(Some(_)))
             );
             let studio = self.studio.as_mut().unwrap();
             let previous_folder = matches!(

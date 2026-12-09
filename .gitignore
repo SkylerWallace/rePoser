@@ -2,3 +2,7 @@
 __pycache__/
 /target/
 /reposer-ue4ss.zip
+/reposer-cue4parse.zip
+/data/blender/tifa-face-studio.blend
+/tools/cue4parse-export/bin/
+/tools/cue4parse-export/obj/

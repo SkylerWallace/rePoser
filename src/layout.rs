@@ -2501,6 +2501,7 @@ fn lighting_editor(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Me
 
 fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
     let enabled = !studio.busy();
+    let blender_available = studio.blender_executable().is_some();
     let options = row![
         check(
             ui,
@@ -2628,6 +2629,33 @@ fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
                 ButtonTone::Important
             ),
         ),
+        row![
+            action_button(
+                ui,
+                if studio.blender_working {
+                    "Working…"
+                } else {
+                    "Render in Blender"
+                },
+                Action::BlenderPortrait,
+                blender_available
+                    && !studio.blender_working
+                    && studio.active
+                    && studio.in_shot
+                    && enabled,
+            ),
+            action_button(
+                ui,
+                if blender_available {
+                    "Change Blender"
+                } else {
+                    "Choose Blender"
+                },
+                Action::ChooseBlender,
+                !studio.blender_working && enabled,
+            ),
+        ]
+        .spacing(8),
     ]
     .spacing(6)
     .into()

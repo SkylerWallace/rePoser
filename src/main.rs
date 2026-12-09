@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
 mod archives;
+mod blender;
+mod blender_assets;
 mod bridge;
 mod camera_keys;
 mod capture;

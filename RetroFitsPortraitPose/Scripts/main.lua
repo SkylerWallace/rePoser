@@ -1967,6 +1967,7 @@ if commandPath then
                 "reference_pose", "session_cleanup", "view_controls_v2", "view_controls_v3",
                 "lighting_presets_v1", "lighting_presets_v2", "manual_lighting_v1",
                 "pose_editor_v2",
+                "blender_sample_v2",
                 "title_menu_v1",
                 "character_tabs_v1",
                 "outfit_options_v1",
@@ -3387,6 +3388,34 @@ if commandPath then
         local component = valid(previewPoseComponent) and previewPoseComponent or preview.SkeletalMeshComponent
         writePose(component, poseDirectory .. "/studio-pose-" .. id .. ".tsv", true)
         return {studioCamera.modelPath, timing}
+    end
+
+    studioActions.blender_sample = function(id, mapping)
+        if mapping == "map" then
+            assert(type(DumpUSMAP) == "function", "The installed UE4SS cannot generate Blender asset mappings")
+            DumpUSMAP()
+        end
+        local sample = studioActions.editor_sample(id)
+        local view = studioCamera
+        local component = valid(previewPoseComponent) and previewPoseComponent or preview.SkeletalMeshComponent
+        local root = component:GetBoneName(0)
+        local localRotation = component:GetSocketTransform(root, 2).Rotation
+        local worldRotation = component:GetSocketTransform(root, 0).Rotation
+        local angle = view.actor:K2_GetActorRotation()
+        local result = {sample[1], sample[2] or "", string.format(
+            "%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g\t%.9g",
+            angle.Pitch, angle.Yaw, angle.Roll,
+            localRotation.X, localRotation.Y, localRotation.Z, localRotation.W,
+            worldRotation.X, worldRotation.Y, worldRotation.Z, worldRotation.W)}
+        local assets = {}
+        for path, attachment in pairs(view.attachments or {}) do
+            if valid(attachment) and attachment.bVisible and not attachment.bHiddenInGame then
+                assets[#assets + 1] = path
+            end
+        end
+        table.sort(assets)
+        for _, path in ipairs(assets) do result[#result + 1] = path end
+        return result
     end
 
     studioActions.saved_pose = function(mesh, id, preserveView)
