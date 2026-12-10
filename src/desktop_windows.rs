@@ -21,9 +21,7 @@ use windows_sys::Win32::{
     },
     UI::{
         Shell::{FOLDERID_Documents, SHGetKnownFolderPath},
-        WindowsAndMessaging::{
-            EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
-        },
+        WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, IsWindowVisible},
     },
 };
 
@@ -148,39 +146,6 @@ fn game_windows(pids: &[u32]) -> Vec<HWND> {
     };
     unsafe { EnumWindows(Some(collect), &mut search as *mut Search<'_> as isize) };
     search.windows
-}
-
-pub fn close_game_at(root: &Path) -> io::Result<()> {
-    use std::{
-        thread,
-        time::{Duration, Instant},
-    };
-    let pids = game_pids_at(root)?;
-    if pids.is_empty() {
-        return Ok(());
-    }
-    let windows = game_windows(&pids);
-    if windows.is_empty() {
-        return Err(io::Error::other(
-            "Rebirth is still starting. Try again once its window opens.",
-        ));
-    }
-    for window in windows {
-        if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while game_active_at(root)? {
-        if Instant::now() >= deadline {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "Rebirth did not close. Finish exiting the game, then retry setup.",
-            ));
-        }
-        thread::sleep(Duration::from_millis(250));
-    }
-    Ok(())
 }
 
 pub fn wait_for_game_window(root: &Path, deadline: std::time::Instant) -> io::Result<()> {

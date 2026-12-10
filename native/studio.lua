@@ -1,4 +1,3 @@
-local UEHelpers = require("UEHelpers")
 local preview
 local previewClip
 local previewOutfitPath
@@ -12,7 +11,7 @@ local previewElevation, previewGroundOffset, previewOffset = 0, 0, 0
 local portraitStageAnchor
 local previewNeedsStageAnchor = false
 local previewGeneration = 0
-local prefix = "[retroFITS portrait] "
+local prefix = "[rePoser] "
 
 local function valid(object)
     return object ~= nil and object:IsValid()
@@ -20,10 +19,10 @@ end
 local loadObjectFromPackage
 
 local function loadAsset(path, className, automatic)
-    local class = StaticFindObject("/Script/Engine." .. className)
+    local class = FindObject("/Script/Engine." .. className)
     assert(valid(class), "Engine class is unavailable: " .. className)
     print(prefix .. "Resolving " .. className .. " " .. path .. "\n")
-    local asset = StaticFindObject(path)
+    local asset = FindObject(path)
     if not valid(asset) then
         -- Explicit loads can use the original Rebirth package resolver.
         -- Keep it out of automatic playback, where a cold load faulted.
@@ -38,31 +37,14 @@ local function loadAsset(path, className, automatic)
     return asset
 end
 
--- The Studio's post-physics callback runs on the game thread, but this UE4SS
--- build only permits its Lua LoadAsset helper inside loader-marked callbacks.
 -- Use Unreal's reflected package loader for both stock and mounted assets.
 loadObjectFromPackage = function(path)
     assert(path:match("^/[%w_./-]+$"), "Expected a game object path")
-    local registry = StaticFindObject("/Script/AssetRegistry.Default__AssetRegistryHelpers")
+    local registry = FindObject("/Script/AssetRegistry.Default__AssetRegistryHelpers")
     assert(valid(registry) and valid(registry.GetAsset), "Asset Registry helper unavailable")
     local packageName, objectName = path:match("^(.+)%.([^%.]+)$")
     assert(packageName and objectName, "Expected a full Unreal object path")
-    local data
-    if UnrealVersion.IsBelow(5, 1) then
-        local objectPath
-        if path:match("_%d+$") then
-            -- Use Unreal's name conversion to preserve the numbered suffix on cooked meshes.
-            local strings = StaticFindObject("/Script/Engine.Default__KismetStringLibrary")
-            if valid(strings) and valid(strings.Conv_StringToName) then
-                objectPath = strings:Conv_StringToName(path)
-            end
-        end
-        data = {ObjectPath = objectPath or UEHelpers.FindOrAddFName(path)}
-    else
-        data = {PackageName = UEHelpers.FindOrAddFName(packageName),
-            AssetName = UEHelpers.FindOrAddFName(objectName)}
-    end
-    return registry:GetAsset(data)
+    return registry:GetAsset({ObjectPath = FName(path)})
 end
 
 local function clearPreview(retire)
@@ -87,7 +69,7 @@ local function clearPreview(retire)
         if valid(faceActor) then faceActor.SkeletalMeshComponent:SetComponentTickEnabled(false) end
         -- Allow the last animation and Bonamik work to complete before unregistering
         -- the mesh, especially when the next preview uses a different outfit.
-        ExecuteWithDelay(150, function() ExecuteInGameThread(destroy) end)
+        Delay(150, function() RunOnGameThread(destroy) end)
     else destroy() end
     print(prefix .. "Preview cleared\n")
 end
@@ -110,18 +92,18 @@ end
 local function previewAppearance(path)
     if isCloudBloodOverlay(path) then path = cloudStandardMesh end
     if path:lower() == aerithBloodMesh then path = aerithNoRibbonMesh end
-    local asset = StaticFindObject(path)
-    local meshClass = StaticFindObject("/Script/Engine.SkeletalMesh")
+    local asset = FindObject(path)
+    local meshClass = FindObject("/Script/Engine.SkeletalMesh")
     if valid(asset) and asset:IsA(meshClass) then return asset end
     local pathClass = path:sub(-2) == "_C" and path or path .. "_C"
-    local generated = StaticFindObject(pathClass)
+    local generated = FindObject(pathClass)
     if not valid(generated) and not valid(asset) then
         asset = loadObjectFromPackage(path)
         if valid(asset) and asset:IsA(meshClass) then return asset end
-        generated = StaticFindObject(pathClass)
+        generated = FindObject(pathClass)
     end
     if not valid(generated) then generated = loadObjectFromPackage(pathClass) end
-    local characterClass = StaticFindObject("/Script/EndGame.EndPlayerCharacter")
+    local characterClass = FindObject("/Script/EndGame.EndPlayerCharacter")
     assert(valid(generated) and generated:IsAnyClass() and valid(characterClass)
         and generated:IsChildOf(characterClass), "Asset is not a supported outfit mesh or character Blueprint: " .. path)
     local defaults = generated:GetCDO()
@@ -251,7 +233,7 @@ local function spawnPreview(args, staticPose, studio)
     assert(settle and settle >= 0 and settle <= 60, "Settle time must be between 0 and 60 seconds")
     local roll = #args < 5 and 0 or tonumber(args[5])
     assert(roll and roll >= -360 and roll <= 360, "Roll must be between -360 and 360 degrees")
-    local controller = UEHelpers.GetPlayerController()
+    local controller = GetPlayerController()
     assert(valid(controller), "Load a playable save first")
     local pawn = controller.Pawn
     local anchor = studio and valid(portraitStageAnchor) and portraitStageAnchor or pawn
@@ -275,7 +257,7 @@ local function spawnPreview(args, staticPose, studio)
             "Mesh and animation must use the same skeleton")
     end
 
-    local actorClass = StaticFindObject("/Script/Engine.SkeletalMeshActor")
+    local actorClass = FindObject("/Script/Engine.SkeletalMeshActor")
     assert(valid(actorClass), "SkeletalMeshActor class is unavailable")
     local location = anchor:K2_GetActorLocation()
     local forward = anchor:GetActorForwardVector()
@@ -358,8 +340,8 @@ local function spawnPreview(args, staticPose, studio)
     if settle == 0 then
         reportReady()
     else
-        ExecuteWithDelay(math.floor(settle * 1000 + 0.5), function()
-            ExecuteInGameThread(reportReady)
+        Delay(math.floor(settle * 1000 + 0.5), function()
+            RunOnGameThread(reportReady)
         end)
     end
 end
@@ -369,7 +351,7 @@ local function listAssets(args)
     local fragment = args[1]:lower()
     local count = 0
     for _, className in ipairs({ "SkeletalMesh", "AnimSequence" }) do
-        for _, asset in ipairs(FindAllOf(className) or {}) do
+        for _, asset in ipairs(FindObjects(className) or {}) do
             if valid(asset) then
                 local name = asset:GetFullName()
                 if name:lower():find(fragment, 1, true) then
@@ -392,8 +374,8 @@ local function capturePreview(args)
     assert(size == 2048 or size == 4096, "Expected a 2048 or 4096 pixel capture")
     assert(valid(preview), "Spawn the preview before capturing")
     local world = preview:GetWorld()
-    local class = StaticFindObject("/Script/Engine.SceneCapture2D")
-    local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+    local class = FindObject("/Script/Engine.SceneCapture2D")
+    local rendering = FindObject("/Script/Engine.Default__KismetRenderingLibrary")
     assert(valid(class) and valid(rendering), "Scene capture classes are unavailable")
     local origin = preview:K2_GetActorLocation()
     local forward = preview:GetActorForwardVector()
@@ -460,7 +442,7 @@ local function capturePreview(args)
                 })
             end)
             print(prefix .. (aaOk and "Requested capture TemporalAA show flag" or tostring(aaError)) .. "\n")
-            local lightClass = StaticFindObject("/Script/Engine.PointLight")
+            local lightClass = FindObject("/Script/Engine.PointLight")
             assert(valid(lightClass), "Portrait light class is unavailable")
             local right = {X = -forward.Y, Y = forward.X}
             local function light(front, side, height, intensity)
@@ -510,8 +492,8 @@ local function capturePreview(args)
             print(prefix .. "Warming up portrait capture history for 2 seconds\n")
         end
         local captureGeneration = previewGeneration
-        ExecuteWithDelay(warmupMs, function()
-            ExecuteInGameThread(function()
+        Delay(warmupMs, function()
+            RunOnGameThread(function()
                 if captureGeneration ~= previewGeneration or not valid(camera) or not valid(target) then
                     cleanup()
                     return
@@ -524,8 +506,8 @@ local function capturePreview(args)
                     end
                 end)
                 if not captured then cleanup(); print(prefix .. tostring(reason) .. "\n"); return end
-                ExecuteWithDelay(500, function()
-                    ExecuteInGameThread(function()
+                Delay(500, function()
+                    RunOnGameThread(function()
                         local exported, errorMessage = pcall(function()
                             assert(valid(world) and valid(camera) and valid(target), "Capture expired before export")
                             rendering:ExportRenderTarget(world, target, ".", args[1] .. ".png")
@@ -626,14 +608,14 @@ local function captureMainView(args, holdView)
     assert(not transparent or (scale == 2 and stagedPreview), "Transparent capture requires a staged preview at 2x")
     assert(not depth or (scale == 2 and stagedPreview), "Depth test requires a staged preview at 2x")
     assert(not mainCaptureActive, "A main-camera capture is already active")
-    local controller = UEHelpers.GetPlayerController()
+    local controller = GetPlayerController()
     assert(valid(controller), "Player controller unavailable")
     local manager = controller.PlayerCameraManager
     local original = valid(manager) and manager.ViewTarget.Target
     assert(valid(original), "Could not identify the original view target")
     local world = preview:GetWorld()
-    local class = StaticFindObject("/Script/Engine.CameraActor")
-    local system = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    local class = FindObject("/Script/Engine.CameraActor")
+    local system = FindObject("/Script/Engine.Default__KismetSystemLibrary")
     assert(valid(class) and valid(system), "Main-camera capture classes unavailable")
     local origin = preview:K2_GetActorLocation()
     local forward = preview:GetActorForwardVector()
@@ -755,7 +737,7 @@ local function captureMainView(args, holdView)
         if nightGrade ~= "off" then applyNightGrade(camera, nightGrade) end
         if portraitCubemap and portraitCubemapMode == "sphere" then
             assert(valid(portraitCubemap), "Selected portrait cubemap is no longer loaded")
-            local reflectionClass = StaticFindObject("/Script/Engine.SphereReflectionCapture")
+            local reflectionClass = FindObject("/Script/Engine.SphereReflectionCapture")
             assert(valid(reflectionClass), "SphereReflectionCapture class unavailable")
             local actor = world:SpawnActor(reflectionClass, origin, {Pitch = 0, Yaw = 0, Roll = 0})
             assert(valid(actor), "Could not spawn a sphere reflection capture")
@@ -779,7 +761,7 @@ local function captureMainView(args, holdView)
                 component.Cubemap:GetFullName(), component.Brightness))
         elseif portraitCubemap and portraitCubemapMode == "sky" then
             assert(valid(portraitCubemap), "Selected portrait cubemap is no longer loaded")
-            local skyClass = StaticFindObject("/Script/Engine.SkyLight")
+            local skyClass = FindObject("/Script/Engine.SkyLight")
             assert(valid(skyClass), "SkyLight class unavailable")
             local sky = world:SpawnActor(skyClass, origin, {Pitch = 0, Yaw = 0, Roll = 0})
             assert(valid(sky), "Could not spawn portrait skylight")
@@ -810,7 +792,7 @@ local function captureMainView(args, holdView)
                 portraitCubemap:GetFullName(), portraitCubemapIntensity))
         end
         if mode ~= "ambient" then
-            local lightClass = StaticFindObject("/Script/Engine.PointLight")
+            local lightClass = FindObject("/Script/Engine.PointLight")
             assert(valid(lightClass), "Portrait light class is unavailable")
             local right = {X = -forward.Y, Y = forward.X}
             local probe = mode == "probe"
@@ -851,8 +833,8 @@ local function captureMainView(args, holdView)
         if valid(preview.PrestreamTextures) then preview:PrestreamTextures(warmup + 6, true, 0) end
         assert(valid(system.ExecuteConsoleCommand), "Screenshot command is unavailable")
         if depth then
-            local captureClass = StaticFindObject("/Script/Engine.SceneCapture2D")
-            depthRendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+            local captureClass = FindObject("/Script/Engine.SceneCapture2D")
+            depthRendering = FindObject("/Script/Engine.Default__KismetRenderingLibrary")
             assert(valid(captureClass) and valid(depthRendering), "Depth capture classes unavailable")
             depthActor = world:SpawnActor(captureClass, camera:K2_GetActorLocation(), camera:K2_GetActorRotation())
             assert(valid(depthActor), "Could not spawn the depth camera")
@@ -905,7 +887,7 @@ local function captureMainView(args, holdView)
                 localgrade = "PostProcessVolume",
             })[portraitEffect]
             local property = class == "PostProcessVolume" and "bEnabled" or "bVisible"
-            for _, object in ipairs(FindAllOf(class) or {}) do
+            for _, object in ipairs(FindObjects(class) or {}) do
                 if valid(object) and object[property] == true then
                     local name = object:GetFullName()
                     local night = name:find("GoldSky_Night", 1, true)
@@ -928,8 +910,8 @@ local function captureMainView(args, holdView)
             studioCamera = {actor = camera, lights = lights, radii = lightRadii, manualLights = manualLights, heading = yaw - 180, orbit = 0}
             return
         end
-        ExecuteWithDelay(math.floor(warmup * 1000 + 0.5), function()
-            ExecuteInGameThread(function()
+        Delay(math.floor(warmup * 1000 + 0.5), function()
+            RunOnGameThread(function()
                 local shotOk, reason = pcall(function()
                     local current = manager.ViewTarget.Target
                     assert(valid(camera) and valid(current) and current:GetFullName() == camera:GetFullName(),
@@ -945,8 +927,8 @@ local function captureMainView(args, holdView)
                         fov, warmup, scale))
                 end)
                 if not shotOk then print(prefix .. tostring(reason) .. "\n") end
-                ExecuteWithDelay(scale > 1 and 3500 or 600, function()
-                    ExecuteInGameThread(function()
+                Delay(scale > 1 and 3500 or 600, function()
+                    RunOnGameThread(function()
                         if shotOk and depth and valid(depthActor) and valid(depthTarget) then
                             local ok, message = pcall(function()
                                 depthRendering:ExportRenderTarget(world, depthTarget, ".", "beachbabes-depth.hdr")
@@ -981,12 +963,12 @@ local function cameraTrace(args)
         return "unavailable"
     end
     print(prefix .. "Camera trace started\n")
-    LoopAsync(250, function()
+    Repeat(250, function()
         if generation ~= cameraTraceGeneration or remaining <= 0 then return true end
         remaining = remaining - 1
-        ExecuteInGameThread(function()
+        RunOnGameThread(function()
             if generation ~= cameraTraceGeneration then return end
-            local controller = UEHelpers.GetPlayerController()
+            local controller = GetPlayerController()
             if not valid(controller) then return end
             local manager = controller.PlayerCameraManager
             if not valid(manager) then return end
@@ -1039,10 +1021,6 @@ local function register(name, handler)
             print(prefix .. tostring(failure) .. "\n")
         end
     end
-    RegisterConsoleCommandHandler(name, function(_, args)
-        handlers[name](args)
-        return true
-    end)
 end
 
 register("rfportrait_pose", spawnPreview)
@@ -1212,8 +1190,8 @@ do
             end
         end)
         if not ok then restore(); error(failure, 0) end
-        ExecuteWithDelay(30000, function()
-            ExecuteInGameThread(function()
+        Delay(30000, function()
+            RunOnGameThread(function()
                 if overrides == originals then restore() end
             end)
         end)
@@ -1225,7 +1203,7 @@ register("rfportrait_capture", capturePreview)
 register("rfportrait_main_capture", captureMainView)
 register("rfportrait_environment", function(args)
     assert(#args == 0, "Usage: rfportrait_environment")
-    local controller = UEHelpers.GetPlayerController()
+    local controller = GetPlayerController()
     assert(valid(controller), "No player controller")
     local world = controller:GetWorld()
     assert(valid(world), "No active world")
@@ -1305,7 +1283,7 @@ register("rfportrait_environment", function(args)
     for _, group in ipairs(groups) do
         local class, field, names = table.unpack(group)
         local matches = {}
-        for _, actor in ipairs(FindAllOf(class) or {}) do
+        for _, actor in ipairs(FindObjects(class) or {}) do
             if inWorld(actor) then
                 matches[#matches + 1] = {actor, distance(actor)}
             end
@@ -1336,7 +1314,7 @@ register("rfportrait_environment", function(args)
         "SphereReflectionCaptureComponent", "BoxReflectionCaptureComponent",
         "ExponentialHeightFogComponent", "SkyAtmosphereComponent",
         "PostProcessComponent", "PostProcessVolume"}) do
-        local instances = FindAllOf(class) or {}
+        local instances = FindObjects(class) or {}
         print(prefix .. "Environment loaded " .. class .. " count=" .. #instances .. "\n")
         local samples = 0
         for _, object in ipairs(instances) do
@@ -1361,7 +1339,7 @@ register("rfportrait_environment", function(args)
         {"PostProcessVolume", {"bEnabled", "bUnbound", "Priority", "BlendWeight", "BlendRadius"}},
     }) do
         local class, fields = table.unpack(entry)
-        for _, object in ipairs(FindAllOf(class) or {}) do
+        for _, object in ipairs(FindObjects(class) or {}) do
             if valid(object) and object:GetFullName():find("GoldSky_Night", 1, true) then
                 print(prefix .. "Environment GoldSky_Night " .. object:GetFullName() .. " " ..
                     properties(object, fields) .. "\n")
@@ -1410,7 +1388,7 @@ register("rfportrait_environment", function(args)
     end
     for _, class in ipairs({"TextureCube", "StaticMeshComponent"}) do
         local count = 0
-        for _, object in ipairs(FindAllOf(class) or {}) do
+        for _, object in ipairs(FindObjects(class) or {}) do
             if valid(object) then
                 local name = object:GetFullName()
                 if name:lower():find("goldsky", 1, true) then
@@ -1427,8 +1405,8 @@ end)
 register("rfportrait_blank_map_probe", function(args)
     assert(#args <= 1, "Usage: rfportrait_blank_map_probe [world-object-path]")
     local path = args[1] or "/Game/RetroFitsPortrait/BlankPortrait.BlankPortrait"
-    local map = StaticFindObject(path)
-    if not valid(map) then map = LoadAsset(path) end
+    local map = FindObject(path)
+    if not valid(map) then map = loadObjectFromPackage(path) end
     assert(valid(map), "Could not load capture map " .. path)
     print(prefix .. "Capture map resolved: " .. map:GetFullName() .. "\n")
 end)
@@ -1450,10 +1428,10 @@ register("rfportrait_night_level", function(args)
     end
     assert(#args == 0, "Usage: rfportrait_night_level [release]")
     assert(not valid(portraitNightLevel), "Night level already requested")
-    local controller = UEHelpers.GetPlayerController()
+    local controller = GetPlayerController()
     assert(valid(controller), "No title-screen controller")
     local path = "/Game/Level/Game/Field/0001-WORLD/Layout/Lighting/Mount/0001-WORLD_GoldSky_Night"
-    local gameplay = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+    local gameplay = FindObject("/Script/Engine.Default__GameplayStatics")
     assert(valid(gameplay) and valid(gameplay.GetStreamingLevel), "GetStreamingLevel unavailable")
     local level = gameplay:GetStreamingLevel(controller, FName(path))
     assert(valid(level), "Gold Saucer night level is not registered in the current world")
@@ -1482,7 +1460,7 @@ end)
 register("rfportrait_night_grade_dump", function(args)
     assert(#args == 0, "Usage: rfportrait_night_grade_dump")
     local volume
-    for _, item in ipairs(FindAllOf("PostProcessVolume") or {}) do
+    for _, item in ipairs(FindObjects("PostProcessVolume") or {}) do
         if valid(item) and item:GetFullName():find("GoldSky_Night_PostEV4", 1, true) then volume = item; break end
     end
     assert(valid(volume), "Gold Saucer night post-process volume is unavailable")
@@ -1496,7 +1474,7 @@ register("rfportrait_night_grade_dump", function(args)
         "AmbientCubemap", "AmbientCubemapIntensity", "AmbientCubemapTint",
         "IndirectLightingColor", "IndirectLightingIntensity", "BlueCorrection",
         "ExpandGamut", "ToneCurveAmount", "WeightedBlendables"}
-    local struct = StaticFindObject("/Script/Engine.PostProcessSettings")
+    local struct = FindObject("/Script/Engine.PostProcessSettings")
     if valid(struct) then
         local ok, message = pcall(function()
             struct:ForEachProperty(function(property)
@@ -1573,7 +1551,7 @@ register("rfportrait_cubemap", function(args)
     assert(suffixes[args[1]], "Unknown cubemap preset")
     local base = "/Game/Level/Game/Field/0001-WORLD/Layout/Lighting/Mount/0001-WORLD_GoldSky_Night_BuiltData.0001-WORLD_GoldSky_Night_BuiltData"
     local cube
-    for _, item in ipairs(FindAllOf("TextureCube") or {}) do
+    for _, item in ipairs(FindObjects("TextureCube") or {}) do
         if valid(item) and item:GetFullName():find(suffixes[args[1]], 1, true) then
             cube = item
             break
@@ -1611,7 +1589,7 @@ register("rfportrait_camera_trace", cameraTrace)
 local cutsceneSwap
 register("rfportrait_cutscene_meshes", function(args)
     assert(#args == 0, "Usage: rfportrait_cutscene_meshes")
-    for _, component in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do
+    for _, component in ipairs(FindObjects("SkeletalMeshComponent") or {}) do
         if valid(component) and valid(component.SkeletalMesh) then
             local mesh = component.SkeletalMesh:GetFullName()
             if mesh:lower():find("pc0002", 1, true) then
@@ -1628,7 +1606,7 @@ register("rfportrait_cutscene_swap", function(args)
     assert(#args == 2, "Usage: rfportrait_cutscene_swap <component object path> <mesh object path>")
     assert(not cutsceneSwap or not valid(cutsceneSwap.component), "Restore the previous swap first")
     local component
-    for _, candidate in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do
+    for _, candidate in ipairs(FindObjects("SkeletalMeshComponent") or {}) do
         if valid(candidate) and candidate:GetFullName():match("^%S+ (.+)$") == args[1] then
             component = candidate
             break
@@ -1711,7 +1689,7 @@ if commandPath then
         assert(#args <= 1, "Usage: rfportrait_apply_snapshot [Tifa mesh path]")
         local meshPath = args[1] or "/BeachBabes/MetaData/tifa_beachbabe.tifa_beachbabe"
         local rows = readPose(posePath)
-        local poseClass = StaticFindObject("/Script/Engine.PoseableMeshComponent")
+        local poseClass = FindObject("/Script/Engine.PoseableMeshComponent")
         assert(valid(poseClass), "PoseableMeshComponent class unavailable")
         spawnPreview({meshPath,
             idlePath or "/Game/Motion/Player/PC0002_Tifa/Event00/NT_Idle01_1.NT_Idle01_1", "0.25", "0", "0", "stage"}, staticPose, studio)
@@ -1778,7 +1756,7 @@ if commandPath then
     register("rfportrait_sample_tifa", function(args)
         assert(#args == 0, "Usage: rfportrait_sample_tifa")
         local matches = {}
-        for _, component in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do
+        for _, component in ipairs(FindObjects("SkeletalMeshComponent") or {}) do
             if valid(component) and valid(component.SkeletalMesh)
                 and component.SkeletalMesh:GetFullName():find("PC0002_09_Tifa_CostaClothing2", 1, true) then
                 matches[#matches + 1] = component
@@ -1800,7 +1778,7 @@ if commandPath then
 
     local function playingSequences(includePaused)
         local candidates = {}
-        for _, player in ipairs(FindAllOf("LevelSequencePlayer") or {}) do
+        for _, player in ipairs(FindObjects("LevelSequencePlayer") or {}) do
             if valid(player) and valid(player.IsPlaying) and
                 (player:IsPlaying() or (includePaused and valid(player.IsPaused) and player:IsPaused())) then
                 candidates[#candidates + 1] = player
@@ -1951,7 +1929,7 @@ if commandPath then
                 byPath[path] = path:match("%.([^%.]+)$")
             end
         end
-        for _, asset in ipairs(FindAllOf("SkeletalMesh") or {}) do
+        for _, asset in ipairs(FindObjects("SkeletalMesh") or {}) do
             if valid(asset) then
                 local path = asset:GetFullName():match("^%S+ (.+)$")
                 if path then add(path) end
@@ -1970,6 +1948,7 @@ if commandPath then
                 "pose_editor_v2",
                 "blender_sample_v2",
                 "title_menu_v1",
+                "startup_portraits_v1",
                 "character_tabs_v1",
                 "outfit_options_v1",
                 "outfit_options_v2",
@@ -1980,7 +1959,7 @@ if commandPath then
         local current = valid(studioPausedScene) and sequenceName(studioPausedScene):match("(EV_[%w_]+)%.")
         local rows = {current and ("Scene\t" .. current) or "Scene\t"}
         studioMeshCatalog(character, rows)
-        for _, asset in ipairs(FindAllOf("AnimSequence") or {}) do
+        for _, asset in ipairs(FindObjects("AnimSequence") or {}) do
             if valid(asset) then
                 local path = asset:GetFullName():match("^%S+ (.+)$")
                 if path and path:find(character, 1, true) and path:find("/Cut/", 1, true) then
@@ -1993,9 +1972,9 @@ if commandPath then
 
     register("rfportrait_studio_sections", function(args)
         assert(#args == 2, "Usage: rfportrait_studio_sections <character sequence object path> <character ID>")
-        local asset = StaticFindObject(args[1])
+        local asset = FindObject(args[1])
         if not valid(asset) then asset = loadObjectFromPackage(args[1]) end
-        assert(asset:IsA(StaticFindObject("/Script/LevelSequence.LevelSequence")), "Expected a LevelSequence")
+        assert(asset:IsA(FindObject("/Script/LevelSequence.LevelSequence")), "Expected a LevelSequence")
         local owner = args[1]:match("^(.+)%.")
         local function read(get)
             local ok, value = pcall(get)
@@ -2005,7 +1984,7 @@ if commandPath then
             .. "/" .. read(function() return asset.MovieScene.TickResolution.Denominator end) .. "\n")
         local output = {}
         local found, inSequence = 0, 0
-        for _, section in ipairs(FindAllOf("MovieSceneSkeletalAnimationSection") or {}) do
+        for _, section in ipairs(FindObjects("MovieSceneSkeletalAnimationSection") or {}) do
             found = found + 1
             if valid(section) and section:GetFullName():find(owner, 1, true) then
                 inSequence = inSequence + 1
@@ -2036,52 +2015,10 @@ if commandPath then
         studioPausedScene = nil
     end
 
-    local function readStudioBone(component, name)
-        local transform = component:GetSocketTransform(name, 2)
-        local p, q, s = transform.Translation, transform.Rotation, transform.Scale3D
-        return {
-            Translation = {X = p.X, Y = p.Y, Z = p.Z},
-            Rotation = {X = q.X, Y = q.Y, Z = q.Z, W = q.W},
-            Scale3D = {X = s.X, Y = s.Y, Z = s.Z},
-        }
-    end
-
-    local function updateStudioPose(face, actor, output)
-        face, actor, output = face or studioFace, actor or preview, output or previewPoseComponent
-        assert(face and valid(output), "Combined preview is unavailable")
-        local body = actor.SkeletalMeshComponent
-        local function multiply(a, b)
-            return {
-                X = a.W*b.X + a.X*b.W + a.Y*b.Z - a.Z*b.Y,
-                Y = a.W*b.Y - a.X*b.Z + a.Y*b.W + a.Z*b.X,
-                Z = a.W*b.Z + a.X*b.Y - a.Y*b.X + a.Z*b.W,
-                W = a.W*b.W - a.X*b.X - a.Y*b.Y - a.Z*b.Z,
-            }
-        end
-        local function inverse(q) return {X = -q.X, Y = -q.Y, Z = -q.Z, W = q.W} end
-        local parent = face.parent
-        local bodyHead = readStudioBone(body, parent)
-        local facialHead = readStudioBone(face.component, parent)
-        local bodyRotation = bodyHead.Rotation
-        local faceRotation = facialHead.Rotation
-        local delta = multiply(bodyRotation, inverse(faceRotation))
-        local undoDelta = inverse(delta)
-        -- The native bulk copy can read a null body transform buffer during animation evaluation.
-        for _, entry in ipairs(face.bones) do
-            local bone = entry.name
-            local transform
-            if entry.facial then
-                transform = readStudioBone(face.component, bone)
-                local t, a, b = transform.Translation, facialHead.Translation, bodyHead.Translation
-                local offset = {X = t.X - a.X, Y = t.Y - a.Y, Z = t.Z - a.Z, W = 0}
-                local rotated = multiply(multiply(delta, offset), undoDelta)
-                transform.Translation = {X = b.X + rotated.X, Y = b.Y + rotated.Y, Z = b.Z + rotated.Z}
-                transform.Rotation = multiply(delta, transform.Rotation)
-            else
-                transform = readStudioBone(body, bone)
-            end
-            output:SetBoneTransformByName(bone, transform, 1)
-        end
+    local function updateStudioPose(face)
+        face = face or studioFace
+        assert(face and face.pose, "Combined preview is unavailable")
+        ApplyCombinedPose(face.pose)
     end
 
     local studioFraming = {portrait = true, aspect = 16 / 9, left = .3, top = 110 / 1440, width = .4, height = 1024 / 1440}
@@ -2373,7 +2310,7 @@ if commandPath then
         for i, setting in ipairs(rig) do
             local light = lights[i]
             if not valid(light) then
-                local class = StaticFindObject("/Script/Engine.SpotLight")
+                local class = FindObject("/Script/Engine.SpotLight")
                 assert(valid(class), "Studio spotlight class is unavailable")
                 light = view.actor:GetWorld():SpawnActor(class,
                     view.actor:K2_GetActorLocation(), view.actor:K2_GetActorRotation())
@@ -2446,7 +2383,7 @@ if commandPath then
 
     local function addStudioAttachment(path, source)
         local asset = loadAsset(path, "SkeletalMesh")
-        local attachment = preview:AddComponentByClass(StaticFindObject("/Script/Engine.SkeletalMeshComponent"), false, {
+        local attachment = preview:AddComponentByClass(FindObject("/Script/Engine.SkeletalMeshComponent"), false, {
             Translation = {X = 0, Y = 0, Z = 0},
             Rotation = {X = 0, Y = 0, Z = 0, W = 1},
             Scale3D = {X = 1, Y = 1, Z = 1},
@@ -2494,7 +2431,7 @@ if commandPath then
     local savedPose
     local renderSavedPose
     local function markPhysicsSettling(view, actor)
-        local clock = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+        local clock = FindObject("/Script/Engine.Default__GameplayStatics")
         if valid(clock) and valid(clock.GetRealTimeSeconds) then
             local world = (actor or preview):GetWorld()
             view.physicsReady = clock:GetRealTimeSeconds(world) + (view.twoSecondFreeze and 2 or 0.45)
@@ -2522,7 +2459,7 @@ if commandPath then
         local body = actor.SkeletalMeshComponent
         if not enabled and not valid(view.physics) then return false end
         if not valid(view.physics) then
-            local class = StaticFindObject("/Script/KBDRt.SQEX_KBD_Component")
+            local class = FindObject("/Script/KBDRt.SQEX_KBD_Component")
             assert(valid(class), "Rebirth KineDriver and Bonamik component unavailable")
             local relative = {
                 Translation = {X = 0, Y = 0, Z = 0},
@@ -2572,16 +2509,15 @@ if commandPath then
                 branch[text] = true
                 facialCount = facialCount + 1
             end
-            bones[#bones + 1] = {name = FName(text), facial = facial}
+            bones[#bones + 1] = {name = name, facial = facial}
         end
         assert(facialCount > 1, "No facial bones were found below the facial root")
         print(prefix .. string.format("Identified %d facial bones for the combined preview\n", facialCount))
-        local actor = preview:GetWorld():SpawnActor(StaticFindObject("/Script/Engine.SkeletalMeshActor"),
+        local actor = preview:GetWorld():SpawnActor(FindObject("/Script/Engine.SkeletalMeshActor"),
             preview:K2_GetActorLocation(), preview:K2_GetActorRotation())
         assert(valid(actor), "Could not create facial animation source")
         local component = actor.SkeletalMeshComponent
-        studioFace = {actor = actor, component = component, animation = animation,
-            parent = FName(body:GetParentBone(faceRoot):ToString()), bones = bones}
+        studioFace = {actor = actor, component = component, animation = animation}
         actor:SetActorEnableCollision(false)
         actor:SetActorHiddenInGame(true)
         component:SetSkeletalMesh(mesh, true)
@@ -2591,7 +2527,7 @@ if commandPath then
         component:PlayAnimation(animation, false)
         component:SetPlayRate(0)
 
-        local output = preview:AddComponentByClass(StaticFindObject("/Script/Engine.PoseableMeshComponent"), false, {
+        local output = preview:AddComponentByClass(FindObject("/Script/Engine.PoseableMeshComponent"), false, {
             Translation = {X = 0, Y = 0, Z = 0},
             Rotation = {X = 0, Y = 0, Z = 0, W = 1},
             Scale3D = {X = 1, Y = 1, Z = 1},
@@ -2603,15 +2539,14 @@ if commandPath then
         applyWardrobe(output, previewOutfitPath)
         output:SetForcedLOD(1)
         output:SetVisibility(false, false)
-
+        studioFace.pose = PrepareCombinedPose(body, component, output, body:GetParentBone(faceRoot), bones)
     end
 
-    local studioFrameHookInstalled
     local scrubSession, pollStudioScrub
     local function startStudioUpdates()
         local view = studioCamera
         local body = preview.SkeletalMeshComponent
-        local clock = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+        local clock = FindObject("/Script/Engine.Default__GameplayStatics")
         local world = preview:GetWorld()
         local function tick()
             if studioCamera ~= view or (view.screenshotPending and not view.screenshotWarming) then return end
@@ -2659,8 +2594,7 @@ if commandPath then
         local function frame()
             if studioCamera ~= view or view.updating or not valid(world) or not valid(body) then return end
             local now = clock:GetRealTimeSeconds(world)
-            -- Rebirth's world clock advances once per game frame. Its UE4SS build
-            -- can run several ProcessEvent callbacks in the same frame.
+            -- The engine can invoke the timer several times per frame.
             if now ~= view.lastFrameTime then
                 local delta = clock:GetWorldDeltaSeconds(world)
                 if delta > 0 and view.lastFrameTime then
@@ -2687,7 +2621,6 @@ if commandPath then
             end
         end
         view.frameUpdate = frame
-        view.frameActor = preview:GetAddress()
         local function fallback()
             if studioCamera ~= view or not valid(world) or not valid(body) then return end
             if not view.lastNativeFrame or clock:GetRealTimeSeconds(world) - view.lastNativeFrame > .25 then
@@ -2695,33 +2628,26 @@ if commandPath then
             end
             local idle = view.framesAtPosition and view.framesAtPosition >= 2
                 and not view.physicsEnabled and not view.physicsPending and body:GetPlayRate() == 0
-            ExecuteWithDelay(view.lastNativeFrame and 60 or (idle and 24 or 1),
-                function() ExecuteInGameThread(fallback) end)
+            Delay(view.lastNativeFrame and 60 or (idle and 24 or 1),
+                function() RunOnGameThread(fallback) end)
         end
-        local system = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
-        if studioFrameHookInstalled == nil and valid(system) and valid(system.K2_SetTimer) then
-            local ok, reason = pcall(RegisterHook, "/Script/Engine.Actor:ForceNetUpdate", function(context)
-                local current = studioCamera
-                if not current or not current.frameUpdate then return end
-                local actor = context:get()
-                if not valid(actor) or actor:GetAddress() ~= current.frameActor then return end
-                current.lastNativeFrame = current.frameTime()
-                current.frameUpdate()
-            end)
-            studioFrameHookInstalled = ok
-            if not ok then print(prefix .. "Studio frame hook unavailable: " .. tostring(reason) .. "\n") end
-        end
-        if studioFrameHookInstalled then
-            -- UE4.26 has no reflected next-tick delegate in this loader. The timer invokes
-            -- a no-argument function on our non-replicating actor after the physics tick.
+        local system = FindObject("/Script/Engine.Default__KismetSystemLibrary")
+        if not portraitBatch and valid(system) and valid(system.K2_SetTimer) then
+            -- Unreal invokes the timer on our preview actor after the physics tick.
             local frameActor = preview
-            view.frameTime = function() return clock:GetRealTimeSeconds(world) end
             local started, reason = pcall(function()
+                RegisterAfterPhysics(frameActor, function()
+                    if studioCamera == view and view.frameUpdate then
+                        view.lastNativeFrame = clock:GetRealTimeSeconds(world)
+                        view.frameUpdate()
+                    end
+                end)
                 system:K2_SetTimer(frameActor, "ForceNetUpdate", 1 / 240, true, 0, 0)
             end)
             if started then
                 view.stopFrameTimer = function()
                     view.frameUpdate = nil
+                    ClearAfterPhysics()
                     if valid(frameActor) and valid(world) and valid(system.K2_ClearTimer) then
                         local stopped, failure = pcall(function()
                             system:K2_ClearTimer(frameActor, "ForceNetUpdate")
@@ -2732,10 +2658,11 @@ if commandPath then
                     end
                 end
             else
+                ClearAfterPhysics()
                 print(prefix .. "Studio frame timer unavailable: " .. tostring(reason) .. "\n")
             end
         end
-        ExecuteWithDelay(33, function() ExecuteInGameThread(fallback) end)
+        Delay(33, function() RunOnGameThread(fallback) end)
     end
 
     local studioActions = {
@@ -2948,8 +2875,8 @@ if commandPath then
             physics:SQEX_Bonamik_SetFrozenState(true)
             local hold = {}
             view.portraitPhysicsHold = hold
-            ExecuteWithDelay(30000, function()
-                ExecuteInGameThread(function()
+            Delay(30000, function()
+                RunOnGameThread(function()
                     if view.portraitPhysicsHold ~= hold then return end
                     view.portraitPhysicsHold = nil
                     if studioCamera == view and valid(physics) then
@@ -3151,8 +3078,8 @@ if commandPath then
         end
         local final = assert(tracked[#tracked], "The character has no visible animation in this cutscene")
         local total = final.offset + final.last - final.first
-        local controller = UEHelpers.GetPlayerController()
-        local clock = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+        local controller = GetPlayerController()
+        local clock = FindObject("/Script/Engine.Default__GameplayStatics")
         assert(valid(controller) and valid(clock) and valid(clock.GetRealTimeSeconds), "Scene clock is unavailable")
         closeStudio()
         local scene = {name = name, first = first, last = last, position = 0, shots = shots,
@@ -3180,9 +3107,9 @@ if commandPath then
                     if closeStudioCamera then controlPreviewClip({"pause"}) end
                 end
             end
-            ExecuteWithDelay(20, function() ExecuteInGameThread(tick) end)
+            Delay(20, function() RunOnGameThread(tick) end)
         end
-        ExecuteWithDelay(20, function() ExecuteInGameThread(tick) end)
+        Delay(20, function() RunOnGameThread(tick) end)
         return sceneReply()
     end
 
@@ -3295,12 +3222,12 @@ if commandPath then
                 and valid(actor:GetWorld()) and actor:GetWorld():GetAddress() == world
         end
         local party = {}
-        local controller = UEHelpers.GetPlayerController()
+        local controller = GetPlayerController()
         local leader = valid(controller) and controller.Pawn
         if inWorld(leader) then party[leader:GetAddress()] = leader end
 
         local weapons = {}
-        for _, component in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do
+        for _, component in ipairs(FindObjects("SkeletalMeshComponent") or {}) do
             if valid(component) and valid(component.SkeletalMesh) then
                 local mesh = component.SkeletalMesh:GetFullName():lower()
                 local actor = component:GetOwner()
@@ -3332,7 +3259,7 @@ if commandPath then
         for key, actor in pairs(weapons) do
             if linkedToParty(actor, true) then party[key] = actor end
         end
-        for _, actor in ipairs(FindAllOf("Actor") or {}) do
+        for _, actor in ipairs(FindObjects("Actor") or {}) do
             if inWorld(actor) and not actor.bHidden and linkedToParty(actor, false) then
                 hiddenParty[actor:GetAddress()] = actor
                 actor:SetActorHiddenInGame(true)
@@ -3387,8 +3314,8 @@ if commandPath then
             setStudioLighting(studioLighting)
             syncStudioAttachments(view)
             updateStudioCamera()
-            ExecuteWithDelay(120, function()
-                ExecuteInGameThread(function()
+            Delay(120, function()
+                RunOnGameThread(function()
                     if studioCamera ~= view then return end
                     updateStudioCamera()
                 end)
@@ -3417,8 +3344,7 @@ if commandPath then
 
     studioActions.blender_sample = function(id, mapping)
         if mapping == "map" then
-            assert(type(DumpUSMAP) == "function", "The installed UE4SS cannot generate Blender asset mappings")
-            DumpUSMAP()
+            GenerateMappings()
         end
         local sample = studioActions.editor_sample(id)
         local view = studioCamera
@@ -3652,13 +3578,26 @@ if commandPath then
         local slot = tonumber(key)
         assert(slot and not parkedPreviews[slot] and not valid(preview), "Invalid portrait batch slot")
         if not portraitBatch then
-            local controller = UEHelpers.GetPlayerController()
+            local controller = GetPlayerController()
             assert(valid(controller) and valid(controller.PlayerCameraManager), "Portrait stage camera unavailable")
             portraitStageAnchor = valid(controller.Pawn) and controller.Pawn
                 or controller.PlayerCameraManager.ViewTarget.Target
         end
         portraitBatch = true
-        local result = studioActions.saved_pose(mesh, id, false, freeze)
+        local result
+        if id == "reference" then
+            result = studioActions.load(mesh, nil, nil, true)
+        else
+            local ok, savedResult = pcall(studioActions.saved_pose, mesh, id, false, freeze)
+            if ok then
+                result = savedResult
+            elseif tostring(savedResult):find("This pose does not match enough bones", 1, true) then
+                studioActions.load(mesh, nil, nil, true)
+                result = {"reference_fallback"}
+            else
+                error(savedResult, 0)
+            end
+        end
         studioCamera.twoSecondFreeze = freeze
         if studioFace then updateStudioPose() end
         if freeze then
@@ -3688,25 +3627,25 @@ if commandPath then
             parked.physicsMotionSamples = 0
             local attempts = 0
             local function stagedHeading()
-                if parked.face and valid(parked.pose) then
-                    updateStudioPose(parked.face, parked.actor, parked.pose)
+                if valid(parked.pose) then
+                    if parked.face then updateStudioPose(parked.face) end
                     return portraitHeading(parked.pose, "face_chest", true)
                 end
                 return portraitHeading(component, "face_chest", true)
             end
             local function sample()
-                ExecuteInGameThread(function()
+                RunOnGameThread(function()
                     if parkedPreviews[slot] ~= parked or not valid(parked.actor) then return end
                     if not parked.oriented then
                         local turn = orientPortraitActor(parked.actor, stagedHeading())
                         if not turn then
                             attempts = attempts + 1
-                            if attempts < 12 then ExecuteWithDelay(125, sample) end
+                            if attempts < 12 then Delay(125, sample) end
                             return
                         end
                         if math.abs(turn) > 2 then
                             attempts = attempts + 1
-                            if attempts < 12 then ExecuteWithDelay(50, sample) end
+                            if attempts < 12 then Delay(50, sample) end
                             return
                         end
                         parked.oriented = true
@@ -3727,7 +3666,7 @@ if commandPath then
                             return
                         end
                         if not enabled then
-                            ExecuteWithDelay(125, sample)
+                            Delay(125, sample)
                             return
                         end
                     end
@@ -3756,16 +3695,16 @@ if commandPath then
                             parked.reoriented = true
                             setStudioPhysics(false, parked, parked.actor)
                             parked.oriented, parked.frozenPhysics, parked.physicsPending = nil, nil, true
-                            ExecuteWithDelay(25, sample)
+                            Delay(25, sample)
                             return
                         end
                         parked.ready = true
                     else
-                        ExecuteWithDelay(125, sample)
+                        Delay(125, sample)
                     end
                 end)
             end
-            ExecuteWithDelay(250, sample)
+            Delay(250, sample)
         end
         return result
     end
@@ -3818,8 +3757,8 @@ if commandPath then
                 actor.SkeletalMeshComponent:SetComponentTickEnabled(false)
             end
         end
-        ExecuteWithDelay(150, function()
-            ExecuteInGameThread(function()
+        Delay(150, function()
+            RunOnGameThread(function()
                 if valid(face) then face:K2_DestroyActor() end
                 if valid(body) then body:K2_DestroyActor() end
             end)
@@ -3943,14 +3882,14 @@ if commandPath then
         assert(width and width >= 80 and height >= 80 and width <= 320 and height <= 320,
             "Invalid thumbnail dimensions")
         assert(studioCamera and valid(preview), "Load a preview first")
-        local controller = UEHelpers.GetPlayerController()
+        local controller = GetPlayerController()
         local manager = controller.PlayerCameraManager
         local current = manager.ViewTarget.Target
         assert(valid(current) and current:GetFullName() == studioCamera.actor:GetFullName(),
             "The preview camera is not active in Rebirth")
         local world = preview:GetWorld()
-        local captureClass = StaticFindObject("/Script/Engine.SceneCapture2D")
-        local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+        local captureClass = FindObject("/Script/Engine.SceneCapture2D")
+        local rendering = FindObject("/Script/Engine.Default__KismetRenderingLibrary")
         assert(valid(captureClass) and valid(rendering), "Thumbnail capture classes unavailable")
         local position, attitude = manager:GetCameraLocation(), manager:GetCameraRotation()
         local location = {X = position.X, Y = position.Y, Z = position.Z}
@@ -3978,8 +3917,8 @@ if commandPath then
 
     local function captureStudioDepth(view, manager, width, height, id, takeColor, clothingOnly, silhouette, waitForColor)
         local world = preview:GetWorld()
-        local captureClass = StaticFindObject("/Script/Engine.SceneCapture2D")
-        local rendering = StaticFindObject("/Script/Engine.Default__KismetRenderingLibrary")
+        local captureClass = FindObject("/Script/Engine.SceneCapture2D")
+        local rendering = FindObject("/Script/Engine.Default__KismetRenderingLibrary")
         assert(valid(captureClass) and valid(rendering), "Depth capture classes unavailable")
         local position, attitude = manager:GetCameraLocation(), manager:GetCameraRotation()
         local location = {X = position.X, Y = position.Y, Z = position.Z}
@@ -4064,10 +4003,10 @@ if commandPath then
                 -- The desktop checks the PNG has finished writing. Its marker
                 -- lets us keep the UI hidden and the pose frozen through color.
                 local marker = poseDirectory .. "/studio-color-" .. id .. ".ready"
-                local clock = StaticFindObject("/Script/Engine.Default__GameplayStatics")
+                local clock = FindObject("/Script/Engine.Default__GameplayStatics")
                 local deadline = clock:GetRealTimeSeconds(world) + 30
                 local function wait()
-                    ExecuteInGameThread(function()
+                    RunOnGameThread(function()
                         if studioCamera ~= view or not valid(world) then
                             if valid(actor) then actor:K2_DestroyActor() end
                             return
@@ -4079,15 +4018,15 @@ if commandPath then
                         elseif clock:GetRealTimeSeconds(world) >= deadline then
                             complete(false, "Rebirth did not finish the color screenshot before depth export.")
                         else
-                            ExecuteWithDelay(25, wait)
+                            Delay(25, wait)
                         end
                     end)
                 end
-                ExecuteWithDelay(25, wait)
+                Delay(25, wait)
                 return
             end
-            ExecuteWithDelay(1000, function()
-                ExecuteInGameThread(function()
+            Delay(1000, function()
+                RunOnGameThread(function()
                     local exported, reason = pcall(function()
                         exportDepth("")
                         if silhouette then
@@ -4097,8 +4036,8 @@ if commandPath then
                         end
                     end)
                     if exported and silhouette then
-                        ExecuteWithDelay(1000, function()
-                            ExecuteInGameThread(function()
+                        Delay(1000, function()
+                            RunOnGameThread(function()
                                 complete(pcall(exportDepth, "-clothing"))
                             end)
                         end)
@@ -4118,7 +4057,7 @@ if commandPath then
     }
 
     local function startMaxScreenshotQuality(view, system, world, controller, id)
-        local settingsClass = StaticFindObject("/Script/Engine.Default__GameUserSettings")
+        local settingsClass = FindObject("/Script/Engine.Default__GameUserSettings")
         local settings = valid(settingsClass) and valid(settingsClass.GetGameUserSettings) and settingsClass:GetGameUserSettings()
         local useSettings = settings and valid(settings) and valid(settings.ApplyNonResolutionSettings)
         local native, console = {}, {}
@@ -4225,11 +4164,31 @@ if commandPath then
         "GameTitle_C", "Startmenu_00_C", "Startmenu_btn00_C",
         "Startmenu_BtnLight_C", "Startmenu_TitleDeco_C",
     }
+    studioActions.portrait_startup_ready = function()
+        local controller = GetPlayerController()
+        if not valid(controller) then return {"waiting"} end
+        local world = controller:GetWorld()
+        if not valid(world) then return {"waiting"} end
+        -- A pawn can exist while the title map still shows the opening prompt.
+        if not world:GetFullName():find("/Game/Level/Game/EndGame.EndGame", 1, true)
+            and valid(controller.Pawn) then
+            return {"ready"}
+        end
+        for _, widget in ipairs(FindObjects("Startmenu_00_C") or {}) do
+            if valid(widget) and widget:GetFullName():find(":BP_EndGameInstance_C_", 1, true) then
+                local visibility = widget:GetVisibility()
+                if visibility ~= 1 and visibility ~= 2 and widget.RenderOpacity > 0 then
+                    return {"ready"}
+                end
+            end
+        end
+        return {"waiting"}
+    end
     local function hideTitleMenu(state)
         -- The title options are separate UMG objects owned by the game instance.
         -- Restrict changes to live instances, including the button effects in their widget trees.
         for _, class in ipairs(titleClasses) do
-            for _, widget in ipairs(FindAllOf(class) or {}) do
+            for _, widget in ipairs(FindObjects(class) or {}) do
                 if valid(widget) and widget:GetFullName():find(":BP_EndGameInstance_C_", 1, true) then
                     hideWidget(state, widget, 1, true)
                 end
@@ -4244,8 +4203,8 @@ if commandPath then
             hud.bShowHUD = false
         end
         hideTitleMenu(state)
-        local widgetLibrary = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
-        local widgetClass = StaticFindObject("/Script/UMG.UserWidget")
+        local widgetLibrary = FindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+        local widgetClass = FindObject("/Script/UMG.UserWidget")
         if valid(controller) and valid(widgetLibrary) and valid(widgetClass)
             and valid(widgetLibrary.GetAllWidgetsOfClass) then
             local widgets = {}
@@ -4294,15 +4253,15 @@ if commandPath then
                 if state.titleOnly then
                     ok, failure = pcall(hideTitleMenu, state)
                 else
-                    ok, failure = pcall(hideGameUi, state, UEHelpers.GetPlayerController())
+                    ok, failure = pcall(hideGameUi, state, GetPlayerController())
                 end
                 if not ok then
                     liveGameUi = nil
                     restoreGameUi(state)
                     error(failure, 0)
                 end
-                ExecuteWithDelay(250, function()
-                    ExecuteInGameThread(function()
+                Delay(250, function()
+                    RunOnGameThread(function()
                         local refreshed, problem = pcall(refresh)
                         if not refreshed then print(prefix .. "Could not hide game UI: " .. tostring(problem) .. "\n") end
                     end)
@@ -4370,10 +4329,10 @@ if commandPath then
     end
 
     local watchdogQueued = false
-    LoopAsync(1000, function()
+    Repeat(1000, function()
         if studioOwner and not watchdogQueued then
             watchdogQueued = true
-            ExecuteInGameThread(function()
+            RunOnGameThread(function()
                 watchdogQueued = false
                 local owner = studioOwner
                 if not owner then return end
@@ -4430,11 +4389,11 @@ if commandPath then
         assert(studioCamera and valid(preview), "Load a preview first")
         if scenePreview or valid(previewClip) then studioActions.pause() end
         assert(studioCamera and (not scenePreview or scenePreview.shot), "The character is absent at this time")
-        local controller = UEHelpers.GetPlayerController()
+        local controller = GetPlayerController()
         local current = controller.PlayerCameraManager.ViewTarget.Target
         assert(valid(current) and current:GetFullName() == studioCamera.actor:GetFullName(),
             "The preview camera is not active in Rebirth")
-        local system = StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+        local system = FindObject("/Script/Engine.Default__KismetSystemLibrary")
         local view, world = studioCamera, preview:GetWorld()
         assert(not view.screenshotPending, "A screenshot is already in progress")
         local width, height
@@ -4477,8 +4436,8 @@ if commandPath then
                     if view.restoreScreenshotUi then
                         local restoreUi = view.restoreScreenshotUi
                         view.screenshotPending = true
-                        ExecuteWithDelay(700, function()
-                            ExecuteInGameThread(function()
+                        Delay(700, function()
+                            RunOnGameThread(function()
                                 if view.restoreScreenshotUi == restoreUi then restoreUi() end
                             end)
                         end)
@@ -4524,7 +4483,7 @@ if commandPath then
             view.screenshotPending, view.screenshotWarming = true, true
             local checks = 0
             local function settle()
-                ExecuteInGameThread(function()
+                RunOnGameThread(function()
                     if studioCamera ~= view or not view.screenshotWarming then return end
                     local ok, failure = pcall(function()
                         local angle = updateStudioCamera("verify")
@@ -4542,7 +4501,7 @@ if commandPath then
                                 updateStudioCamera()
                                 if view.physicsEnabled then markPhysicsSettling(view) end
                             end
-                            ExecuteWithDelay(25, settle)
+                            Delay(25, settle)
                             return
                         end
                         local measurement = assert(io.open(poseDirectory .. "/studio-portrait-angle-" .. id .. ".txt", "w"))
@@ -4567,14 +4526,14 @@ if commandPath then
                     end
                 end)
             end
-            ExecuteWithDelay(25, settle)
+            Delay(25, settle)
         elseif highScale then
             assert(id and id:match("^%d+$"), "Invalid Max settings capture request")
             local restore = startMaxScreenshotQuality(view, system, world, controller, id)
             view.screenshotPending = true
             view.screenshotWarming = portraitBatch or nil
-            ExecuteWithDelay(1500, function()
-                ExecuteInGameThread(function()
+            Delay(1500, function()
+                RunOnGameThread(function()
                     if studioCamera ~= view or view.qualityShotId ~= id then return end
                     view.screenshotWarming = nil
                     local ok, failure = pcall(function()
@@ -4592,10 +4551,10 @@ if commandPath then
                     end
                 end)
             end)
-            ExecuteWithDelay(12000, function() ExecuteInGameThread(restore) end)
+            Delay(12000, function() RunOnGameThread(restore) end)
         elseif solo then
-            ExecuteWithDelay(100, function()
-                ExecuteInGameThread(function()
+            Delay(100, function()
+                RunOnGameThread(function()
                     if studioCamera ~= view or view.characterShotId ~= id then return end
                     local ok, failure = pcall(capture)
                     if not ok then reportCaptureFailure(failure) end
@@ -4608,8 +4567,8 @@ if commandPath then
     -- Run Studio edits in the same post-physics phase as the pose update.
     local function runStudioCommand(action)
         if scenePreview and scenePreview.transitioning then
-            ExecuteWithDelay(1, function()
-                ExecuteInGameThread(function() runStudioCommand(action) end)
+            Delay(1, function()
+                RunOnGameThread(function() runStudioCommand(action) end)
             end)
             return
         end
@@ -4680,7 +4639,7 @@ if commandPath then
         local existing = io.open(path, "r")
         if existing then existing:close(); error("Pose already exists: " .. name) end
         local matches = {}
-        for _, component in ipairs(FindAllOf("SkeletalMeshComponent") or {}) do
+        for _, component in ipairs(FindObjects("SkeletalMeshComponent") or {}) do
             if valid(component) and valid(component.SkeletalMesh) and component.bVisible
                 and component.SkeletalMesh:GetFullName():lower():find(filter:lower(), 1, true)
                 and valid(component:GetOwner()) and not component:GetOwner().bHidden then
@@ -4713,72 +4672,51 @@ if commandPath then
     end)
 
     local function bindCutscene(key, action)
-        RegisterKeyBind(key, {ModifierKey.CONTROL, ModifierKey.ALT}, function()
-            ExecuteInGameThread(function()
+        BindStudioHotkey(key, function()
+            RunOnGameThread(function()
                 local ok, message = pcall(action)
                 if not ok then print(prefix .. tostring(message) .. "\n") end
             end)
         end)
     end
 
-    bindCutscene(Key.F6, toggleSequence)
-    bindCutscene(Key.F7, function() seekSequence(nil, 1) end)
-    bindCutscene(Key.F8, function() seekSequence(nil, -1) end)
-    bindCutscene(Key.F9, function()
+    bindCutscene(0x75, toggleSequence)
+    bindCutscene(0x76, function() seekSequence(nil, 1) end)
+    bindCutscene(0x77, function() seekSequence(nil, -1) end)
+    bindCutscene(0x78, function()
         currentSequence()
         assert(sequencePaused, "Pause the cutscene before saving")
         local frame = timelineFrame(sequence:GetCurrentTime())
         local name = meshFilter:gsub("[^%w_-]", "_"):sub(1, 30) .. "-" .. os.date("%Y%m%d-%H%M%S") .. "-" .. frame
         saveCutscenePose(name, meshFilter)
     end)
-    bindCutscene(Key.F5, function() runStudioCommand(studioActions.close) end)
+    bindCutscene(0x74, function() runStudioCommand(studioActions.close) end)
 
 
-    local studioLauncherPath = commandPath .. "/portrait-studio-native-launcher.txt"
-
-    RegisterKeyBind(Key.F10, {ModifierKey.CONTROL, ModifierKey.ALT}, function()
-        local config = io.open(studioLauncherPath, "r")
-        if not config then
-            print(prefix .. "Set the absolute rePoser executable path in " .. studioLauncherPath .. "\n")
-            return
-        end
-
-        local launcher = config:read("*l")
-        config:close()
-        if not launcher or not launcher:match("^[A-Za-z]:[/\\]")
-            or launcher:find('[%%!"&|<>^%c]')
-            or not launcher:lower():match("%.exe$") then
-            print(prefix .. "Invalid rePoser executable path in " .. studioLauncherPath .. "\n")
-            return
-        end
-
-        local script = io.open(launcher, "r")
-        if not script then
-            print(prefix .. "Studio executable not found: " .. launcher .. "\n")
-            return
-        end
-        script:close()
-
-        launcher = launcher:gsub("/", "\\")
-        local ok = os.execute('start "" /B "' .. launcher .. '"')
-        if not ok then print(prefix .. "Could not start rePoser\n") end
-    end)
+    BindStudioHotkey(0x79, LaunchStudio)
 
     commandPath = commandPath .. "/portrait-command.txt"
-    LoopAsync(16, function()
-        local file = io.open(commandPath, "r")
-        if not file then return false end
-        local command = file:read("*l")
-        file:close()
-        if not os.remove(commandPath) or not command then return false end
+    local function dispatchCommand(command)
         local args = {}
         for token in command:gmatch("%S+") do args[#args + 1] = token end
         local handler = handlers[table.remove(args, 1)]
-        if handler then
-            ExecuteInGameThread(function() handler(args) end)
+        if not handler then return false end
+        RunOnGameThread(function() handler(args) end)
+        return true
+    end
+
+    local function receiveCommand()
+        local file = io.open(commandPath, "r")
+        if not file then return end
+        local command = file:read("*l")
+        file:close()
+        if not os.remove(commandPath) then
+            Delay(30, receiveCommand)
+            return
         end
-        return false
-    end)
+        if command then dispatchCommand(command) end
+    end
+    RegisterMailbox(receiveCommand)
+    RegisterStudioConsole(dispatchCommand)
     print(prefix .. "Local command file: " .. commandPath .. "\n")
 end
-

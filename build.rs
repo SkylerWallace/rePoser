@@ -4,47 +4,80 @@ use std::{
     process::Command,
 };
 
-fn embed_runtime(out_dir: &Path) {
-    println!("cargo:rerun-if-env-changed=REPOSER_UE4SS_BUNDLE");
-    let local = Path::new("reposer-ue4ss.zip");
-    println!("cargo:rerun-if-changed={}", local.display());
-    let source = env::var_os("REPOSER_UE4SS_BUNDLE")
-        .map(PathBuf::from)
-        .or_else(|| local.exists().then(|| local.to_owned()));
-    let output = out_dir.join("reposer-ue4ss.zip");
-    let Some(source) = source else {
-        assert!(
-            env::var("PROFILE").as_deref() != Ok("release"),
-            "A release build requires UE4SS. Put reposer-ue4ss.zip in the repository root or set REPOSER_UE4SS_BUNDLE to its absolute path."
-        );
-        fs::write(output, []).expect("could not mark this build as unbundled");
-        return;
-    };
-
-    println!("cargo:rerun-if-changed={}", source.display());
-    let bytes = fs::read(&source).unwrap_or_else(|error| {
-        panic!("Could not read UE4SS bundle {}: {error}", source.display())
-    });
-    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes))
-        .unwrap_or_else(|error| panic!("Invalid UE4SS bundle {}: {error}", source.display()));
-    for required in [
-        "UE4SS.dll",
-        "UE4SS-settings.ini",
-        "VTableLayout.ini",
-        "Mods/shared/UEHelpers/UEHelpers.lua",
-        "VC143/vcruntime140.dll",
-        "VC143/msvcp140_atomic_wait.dll",
-        "VC143/msvcp140_codecvt_ids.dll",
-    ] {
-        assert!(
-            archive
-                .by_name(required)
-                .is_ok_and(|entry| entry.is_file() && entry.size() > 0),
-            "UE4SS bundle {} is missing a non-empty {required}",
-            source.display()
-        );
+fn build_native(out_dir: &Path, target: &str, msvc: bool) {
+    for path in ["native", "vendor/lua/src", "vendor/rebirth_addr"] {
+        println!("cargo:rerun-if-changed={path}");
     }
-    fs::write(output, &bytes).expect("could not embed the UE4SS runtime ZIP");
+    println!("cargo:rerun-if-env-changed=REPOSER_CXX");
+    let root = env::current_dir().expect("missing source directory");
+    let native_objects = out_dir.join("native");
+    fs::create_dir_all(&native_objects).expect("could not create the bridge build directory");
+    let output = out_dir.join("rePoserBridge.dll");
+    let lua = root.join("vendor/lua/src");
+    let rebirth = root.join("vendor/rebirth_addr");
+    let mut sources = [
+        "Unreal.cpp",
+        "LuaReflection.cpp",
+        "Mapping.cpp",
+        "NativeConsole.cpp",
+        "Runtime.cpp",
+    ]
+    .map(|file| root.join("native").join(file))
+    .to_vec();
+    sources.push(rebirth.join("rebirth_addr.cpp"));
+    let mut lua_sources = fs::read_dir(&lua)
+        .expect("missing Lua source")
+        .map(|entry| entry.expect("could not read Lua source").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "c"))
+        .collect::<Vec<_>>();
+    lua_sources.sort_unstable();
+    sources.extend(lua_sources);
+
+    let compiler = env::var_os("REPOSER_CXX");
+    let mut command = if msvc {
+        let mut command = compiler.map(Command::new).unwrap_or_else(|| {
+            find_msvc_tools::find(target, "cl.exe").unwrap_or_else(|| Command::new("cl.exe"))
+        });
+        command
+            .args([
+                "/nologo",
+                "/std:c++17",
+                "/TP",
+                "/utf-8",
+                "/EHsc",
+                "/O2",
+                "/MT",
+                "/LD",
+            ])
+            .arg("/I")
+            .arg(&lua)
+            .arg("/I")
+            .arg(&rebirth)
+            .args(&sources)
+            .arg(format!("/Fe{}", output.display()))
+            .args(["/link", "user32.lib"]);
+        command
+    } else {
+        let mut command = Command::new(compiler.unwrap_or_else(|| "g++".into()));
+        command
+            .args(["-std=c++17", "-shared", "-static", "-O2", "-x", "c++", "-I"])
+            .arg(&lua)
+            .arg("-I")
+            .arg(&rebirth)
+            .args(&sources)
+            .arg("-o")
+            .arg(&output)
+            .arg("-luser32");
+        command
+    };
+    let status = command
+        .current_dir(native_objects)
+        .status()
+        .expect("could not start the native bridge compiler");
+    assert!(
+        status.success(),
+        "Could not build the native rePoser bridge: {status}"
+    );
 }
 
 fn main() {
@@ -60,9 +93,9 @@ fn main() {
 
     let target = env::var("TARGET").unwrap();
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    embed_runtime(&out_dir);
     let (mut compiler, resource) = match env::var("CARGO_CFG_TARGET_ENV").as_deref() {
         Ok("msvc") => {
+            build_native(&out_dir, &target, true);
             // The full Iced layout can exceed the default main-thread stack.
             println!("cargo:rustc-link-arg-bin=rePoser=/STACK:8388608");
             let resource = out_dir.join("rePoser.res");
@@ -84,6 +117,7 @@ fn main() {
             (compiler, resource)
         }
         Ok("gnu") => {
+            build_native(&out_dir, &target, false);
             println!("cargo:rustc-link-arg-bin=rePoser=-Wl,--stack,8388608");
             let resource = out_dir.join("rePoser-icon.o");
             let mut compiler = Command::new(env::var_os("WINDRES").unwrap_or("windres".into()));

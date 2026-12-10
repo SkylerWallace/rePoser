@@ -1,4 +1,8 @@
-use crate::{bridge::Bridge, desktop, installation::BIN};
+use crate::{
+    bridge::{Bridge, STUDIO_PROBE},
+    desktop,
+    installation::BIN,
+};
 use std::{
     ffi::OsString,
     fs, io,
@@ -10,8 +14,8 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{
-        CloseHandle, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED, WAIT_OBJECT_0,
-        WAIT_TIMEOUT,
+        CloseHandle, ERROR_BAD_LENGTH, FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_ABANDONED,
+        WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
     System::{
         Diagnostics::{
@@ -37,13 +41,9 @@ use windows_sys::Win32::{
     },
 };
 
-const BUNDLE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/reposer-ue4ss.zip"));
-const SCRIPT: &[u8] = include_bytes!("../RetroFitsPortraitPose/Scripts/main.lua");
-const SCRIPTS: &str = "Mods/RetroFitsPortraitPose/Scripts";
-
-pub fn available() -> bool {
-    !BUNDLE.is_empty()
-}
+const DLL_NAME: &str = "rePoserBridge.dll";
+const RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rePoserBridge.dll"));
+const SCRIPT: &[u8] = include_bytes!("../native/studio.lua");
 
 struct Handle(HANDLE);
 
@@ -119,7 +119,7 @@ impl Session {
             {
                 return Err(io::Error::last_os_error());
             }
-            let runtime = home.join("runtime").join(format!(
+            let runtime = home.join("native-runtime").join(format!(
                 "{pid}-{:08x}{:08x}",
                 created.dwHighDateTime, created.dwLowDateTime
             ));
@@ -133,19 +133,11 @@ impl Session {
     }
 
     fn bridge(&self) -> Bridge {
-        Bridge::new(self.runtime.join(SCRIPTS))
+        Bridge::new(self.runtime.clone())
     }
 
     fn dll(&self) -> PathBuf {
-        self.runtime.join("UE4SS.dll")
-    }
-
-    fn retrofits_runtime(&self, module: &Path) -> Option<PathBuf> {
-        let local = std::env::var_os("LOCALAPPDATA")?;
-        let runtime = PathBuf::from(local)
-            .join("retroFITS/Portraits/runtime")
-            .join(self.runtime.file_name()?);
-        same_file(module, &runtime.join("UE4SS.dll")).then_some(runtime)
+        self.runtime.join(DLL_NAME)
     }
 }
 
@@ -171,75 +163,19 @@ pub fn connected(home: &Path, root: &Path) -> io::Result<Option<Bridge>> {
     let Some(session) = Session::find(home, root, 0)? else {
         return Ok(None);
     };
-    if let Some(module) = ue4ss_module(session.pid)?
-        && let Some(runtime) = session.retrofits_runtime(&module.path)
-    {
-        let bridge = Bridge::new(runtime.join(SCRIPTS));
-        if runtime.join("bridge-ready").is_file() && bridge.installed() {
-            write_launcher(bridge.folder())?;
-            return Ok(Some(bridge));
-        }
-        return Ok(None);
+    if session.runtime.join("bridge-ready").is_file() && loaded_runtime(&session)? {
+        let bridge = session.bridge();
+        write_launcher(bridge.folder())?;
+        return Ok(Some(bridge));
     }
-    if !session.runtime.join("bridge-ready").is_file() {
-        return Ok(None);
-    }
-    Ok(loaded_runtime(&session)?.then(|| session.bridge()))
-}
-
-pub fn wait_for_existing_loader(home: &Path, root: &Path, deadline: Instant) -> io::Result<()> {
-    loop {
-        let session = Session::find(home, root, 0)?
-            .ok_or_else(|| io::Error::other("Rebirth closed before UE4SS started."))?;
-        if ue4ss_module(session.pid)?.is_some() {
-            return Ok(());
-        }
-        if Instant::now() >= deadline {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "The existing UE4SS loader did not start in Rebirth.",
-            ));
-        }
-        thread::sleep(Duration::from_millis(250));
-    }
+    Ok(None)
 }
 
 pub fn attach(home: &Path, root: &Path) -> io::Result<Bridge> {
     let session = Session::find(home, root, 0)?
-        .ok_or_else(|| io::Error::other("Start Rebirth and load a save before attaching."))?;
+        .ok_or_else(|| io::Error::other("Start Rebirth before attaching."))?;
     let _lock = AttachLock::acquire(session.pid)?;
-    if let Some(module) = ue4ss_module(session.pid)? {
-        if let Some(runtime) = session.retrofits_runtime(&module.path) {
-            let bridge = Bridge::new(runtime.join(SCRIPTS));
-            wait_for_bridge(&bridge, Duration::from_secs(30))?;
-            write_launcher(bridge.folder())?;
-            return Ok(bridge);
-        }
-        if !same_file(&module.path, &session.dll()) {
-            let folder = shared_bridge_folder(home, root)?;
-            let bridge = Bridge::new(folder);
-            if !bridge.installed() {
-                return Err(io::Error::other(
-                    "Rebirth is already running UE4SS. Choose Add bridge to existing UE4SS, then restart Rebirth.",
-                ));
-            }
-            write_launcher(bridge.folder())?;
-            wait_for_bridge(&bridge, Duration::from_secs(60)).map_err(|error| {
-                if error.kind() == io::ErrorKind::TimedOut {
-                    io::Error::other("The installed UE4SS has not started the rePoser bridge. Restart Rebirth and check that RetroFitsPortraitPose is enabled.")
-                } else { error }
-            })?;
-            return Ok(bridge);
-        }
-    } else {
-        if !available() {
-            return Err(io::Error::other("This build has no bundled UE4SS runtime."));
-        }
-        if session.runtime.exists() {
-            return Err(io::Error::other(
-                "UE4SS could not finish attaching in this session. Restart Rebirth before trying again.",
-            ));
-        }
+    if !loaded_runtime(&session)? {
         let access = PROCESS_CREATE_THREAD
             | PROCESS_QUERY_INFORMATION
             | PROCESS_VM_OPERATION
@@ -249,147 +185,27 @@ pub fn attach(home: &Path, root: &Path) -> io::Result<Bridge> {
             .ok_or_else(|| io::Error::other("Rebirth closed before attaching."))?;
         if writable.runtime != session.runtime {
             return Err(io::Error::other(
-                "Rebirth restarted. Attach again once a save is loaded.",
+                "Rebirth restarted before rePoser could attach.",
             ));
         }
         stage_runtime(&session.runtime)?;
-        load_runtime(&writable)?;
+        load_module(&writable, loader_address(writable.pid)?, &writable.dll())?;
     }
     let bridge = session.bridge();
+    write_launcher(bridge.folder())?;
     if !session.runtime.join("bridge-ready").is_file() {
         wait_for_bridge(&bridge, Duration::from_secs(30)).map_err(|error| {
-            io::Error::other(format!(
-                "{error} See {}.",
-                session.runtime.join("UE4SS.log").display()
-            ))
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "{error} See {}.",
+                    session.runtime.join("rePoser-native.log").display()
+                ),
+            )
         })?;
         fs::write(session.runtime.join("bridge-ready"), [])?;
     }
     Ok(bridge)
-}
-
-pub fn existing_mods(home: &Path, root: &Path) -> io::Result<Option<PathBuf>> {
-    if let Some(session) = Session::find(home, root, 0)?
-        && let Some(module) = ue4ss_module(session.pid)?
-    {
-        if same_file(&module.path, &session.dll())
-            || session.retrofits_runtime(&module.path).is_some()
-        {
-            return Ok(None);
-        }
-        return Ok(module.path.parent().map(mods_path));
-    }
-    let bin = root.join(BIN);
-    Ok([bin.join("ue4ss"), bin]
-        .into_iter()
-        .find(|folder| folder.join("UE4SS.dll").is_file())
-        .map(|folder| mods_path(&folder)))
-}
-
-pub fn blender_mapping_path(home: &Path, root: &Path) -> io::Result<PathBuf> {
-    let session = Session::find(home, root, 0)?
-        .ok_or_else(|| io::Error::other("Rebirth is no longer running."))?;
-    let module = ue4ss_module(session.pid)?
-        .ok_or_else(|| io::Error::other("The UE4SS runtime is unavailable."))?;
-    module
-        .path
-        .parent()
-        .map(|runtime| runtime.join("Mappings.usmap"))
-        .ok_or_else(|| io::Error::other("Could not locate the UE4SS runtime folder."))
-}
-
-fn mods_path(runtime: &Path) -> PathBuf {
-    // Older Rebirth builds accept a single ModsFolderPath override.
-    if let Ok(settings) = fs::read_to_string(runtime.join("UE4SS-settings.ini")) {
-        for line in settings.lines() {
-            if let Some((name, value)) = line.split_once('=')
-                && name.trim().eq_ignore_ascii_case("ModsFolderPath")
-            {
-                let value = value
-                    .split(';')
-                    .next()
-                    .unwrap_or("")
-                    .trim()
-                    .trim_matches('"');
-                if !value.is_empty() {
-                    return runtime.join(value);
-                }
-            }
-        }
-    }
-    runtime.join("Mods")
-}
-
-fn shared_bridge_folder(home: &Path, root: &Path) -> io::Result<PathBuf> {
-    // Keep separate installations from consuming one another's requests.
-    let canonical = root.canonicalize()?.to_string_lossy().to_lowercase();
-    let key = canonical.bytes().fold(0xcbf29ce484222325u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-    });
-    Ok(home
-        .join("existing-ue4ss")
-        .join(format!("{key:016x}"))
-        .join("Scripts"))
-}
-
-fn bootstrap(folder: &Path) -> String {
-    use std::fmt::Write;
-    let path = folder.join("main.lua");
-    let mut script = String::from("-- rePoser bridge loader\nassert(loadfile(\"");
-    for &byte in path.to_string_lossy().as_bytes() {
-        write!(script, "\\{byte:03}").unwrap();
-    }
-    script.push_str("\"))()\n");
-    script
-}
-
-pub fn has_existing_bridge(home: &Path, root: &Path) -> io::Result<bool> {
-    let Some(mods) = existing_mods(home, root)? else {
-        return Ok(false);
-    };
-    let folder = shared_bridge_folder(home, root)?;
-    Ok(
-        fs::read(folder.join("main.lua")).as_deref().ok() == Some(SCRIPT)
-            && fs::read(mods.join("RetroFitsPortraitPose/Scripts/main.lua"))
-                .as_deref()
-                .ok()
-                == Some(bootstrap(&folder).as_bytes()),
-    )
-}
-
-pub fn install_existing_bridge_at(home: &Path, root: &Path, mods: &Path) -> io::Result<()> {
-    let folder = shared_bridge_folder(home, root)?;
-    fs::create_dir_all(&folder)?;
-    write_atomic(&folder.join("main.lua"), SCRIPT)?;
-    write_launcher(&folder)?;
-
-    let scripts = mods.join("RetroFitsPortraitPose/Scripts");
-    let target = scripts.join("main.lua");
-    let loader = bootstrap(&folder);
-    fs::create_dir_all(&scripts)?;
-    match fs::read(&target) {
-        Ok(previous) if previous == loader.as_bytes() => {}
-        Ok(previous) => {
-            if !previous.starts_with(b"-- rePoser bridge loader\n") {
-                let mut backup = tempfile::Builder::new()
-                    .prefix("previous-bridge-")
-                    .suffix(".lua")
-                    .tempfile_in(&folder)?;
-                std::io::Write::write_all(&mut backup, &previous)?;
-                backup.keep().map_err(|error| error.error)?;
-            }
-            write_atomic(&target, loader.as_bytes())?;
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            write_atomic(&target, loader.as_bytes())?
-        }
-        Err(error) => return Err(error),
-    }
-    fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(scripts.parent().unwrap().join("enabled.txt"))?;
-    Ok(())
 }
 
 fn write_launcher(folder: &Path) -> io::Result<()> {
@@ -412,9 +228,35 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn wait_for_bridge(bridge: &Bridge, timeout: Duration) -> io::Result<()> {
-    let id = bridge.send_with("catalog @studio", None, |_, _| Ok(String::new()))?;
     let deadline = Instant::now() + timeout;
+    let startup_error = || fs::read_to_string(bridge.folder().join("startup-error.txt")).ok();
+    let id = loop {
+        if let Some(error) = startup_error() {
+            return Err(io::Error::other(error.trim().to_owned()));
+        }
+        // A previous attach can leave its read-only probe queued if rePoser exits.
+        if let Some(id) = bridge.pending_studio_probe() {
+            break id;
+        }
+        match bridge.send_with(STUDIO_PROBE, None, |_, _| Ok(String::new())) {
+            Ok(id) => break id,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "The rePoser bridge still has another command waiting for Rebirth.",
+                    ));
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => return Err(error),
+        }
+    };
     loop {
+        if let Some(error) = startup_error() {
+            bridge.withdraw(&id);
+            return Err(io::Error::other(error.trim().to_owned()));
+        }
         if let Some(reply) = bridge.reply(&id) {
             return reply.map(|_| ()).map_err(io::Error::other);
         }
@@ -430,37 +272,10 @@ fn wait_for_bridge(bridge: &Bridge, timeout: Duration) -> io::Result<()> {
 }
 
 fn stage_runtime(runtime: &Path) -> io::Result<()> {
-    let parent = runtime.parent().unwrap();
-    fs::create_dir_all(parent)?;
-    let staging = tempfile::tempdir_in(parent)?;
-    let mut bundle = zip::ZipArchive::new(io::Cursor::new(BUNDLE))?;
-    bundle.extract(staging.path())?;
-    for required in [
-        "UE4SS.dll",
-        "UE4SS-settings.ini",
-        "Mods/shared/UEHelpers/UEHelpers.lua",
-    ] {
-        if !staging.path().join(required).is_file() {
-            return Err(io::Error::other(format!(
-                "The bundled UE4SS runtime is missing {required}."
-            )));
-        }
-    }
-    let scripts = staging.path().join(SCRIPTS);
-    fs::create_dir_all(&scripts)?;
-    fs::write(scripts.join("main.lua"), SCRIPT)?;
-    write_launcher(&scripts)?;
-    let mods = if staging
-        .path()
-        .join("Mods/UE4SS1005Fix/dlls/main.dll")
-        .is_file()
-    {
-        "UE4SS1005Fix : 1\nRetroFitsPortraitPose : 1\n"
-    } else {
-        "RetroFitsPortraitPose : 1\n"
-    };
-    fs::write(staging.path().join("Mods/mods.txt"), mods)?;
-    fs::rename(staging.path(), runtime)
+    fs::create_dir_all(runtime)?;
+    write_atomic(&runtime.join(DLL_NAME), RUNTIME)?;
+    write_atomic(&runtime.join("studio.lua"), SCRIPT)?;
+    write_launcher(runtime)
 }
 
 struct Module {
@@ -470,7 +285,25 @@ struct Module {
 }
 
 fn modules(pid: u32) -> io::Result<Vec<Module>> {
-    let snapshot = Handle::new(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid) })?;
+    // Windows can return ERROR_BAD_LENGTH while the process loads or unloads DLLs.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    let snapshot = loop {
+        match Handle::new(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid) }) {
+            Ok(snapshot) => break snapshot,
+            Err(error)
+                if error.raw_os_error() == Some(ERROR_BAD_LENGTH as i32)
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => {
+                return Err(io::Error::new(
+                    error.kind(),
+                    format!("Could not list loaded modules for Rebirth (PID {pid}): {error}"),
+                ));
+            }
+        }
+    };
     let mut entry = MODULEENTRY32W {
         dwSize: size_of::<MODULEENTRY32W>() as u32,
         ..unsafe { std::mem::zeroed() }
@@ -493,21 +326,18 @@ fn modules(pid: u32) -> io::Result<Vec<Module>> {
     }
 }
 
-fn ue4ss_module(pid: u32) -> io::Result<Option<Module>> {
-    Ok(modules(pid)?
-        .into_iter()
-        .find(|module| module.name.eq_ignore_ascii_case("UE4SS.dll")))
-}
-
 fn loaded_runtime(session: &Session) -> io::Result<bool> {
-    let Some(module) = ue4ss_module(session.pid)? else {
+    let Some(module) = modules(session.pid)?
+        .into_iter()
+        .find(|module| module.name.eq_ignore_ascii_case(DLL_NAME))
+    else {
         return Ok(false);
     };
     if same_file(&module.path, &session.dll()) {
         return Ok(true);
     }
     Err(io::Error::other(
-        "This Rebirth session already has another UE4SS loader. Start Rebirth with that loader disabled, then attach again.",
+        "A different rePoser bridge is already loaded. Restart Rebirth to use this copy.",
     ))
 }
 
@@ -542,28 +372,6 @@ fn loader_address(pid: u32) -> io::Result<usize> {
         .find(|module| same_file(&module.path, &path))
         .ok_or_else(|| io::Error::other("Rebirth's Windows DLL loader could not be located."))?;
     Ok(remote.base + (address - owner as usize))
-}
-
-fn load_runtime(session: &Session) -> io::Result<()> {
-    let address = loader_address(session.pid)?;
-    for name in ["msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll"] {
-        if !modules(session.pid)?
-            .iter()
-            .any(|module| module.name.eq_ignore_ascii_case(name))
-        {
-            let dll = session.runtime.join("VC143").join(name);
-            if dll.is_file() {
-                load_module(session, address, &dll)?;
-            }
-        }
-    }
-    load_module(session, address, &session.dll())?;
-    if !loaded_runtime(session)? {
-        return Err(io::Error::other(
-            "Rebirth could not load the bundled UE4SS DLL.",
-        ));
-    }
-    Ok(())
 }
 
 fn load_module(session: &Session, address: usize, path: &Path) -> io::Result<()> {
@@ -603,7 +411,7 @@ fn load_module(session: &Session, address: usize, path: &Path) -> io::Result<()>
             if unsafe { WaitForSingleObject(thread.0, 30_000) } != WAIT_OBJECT_0 {
                 // The target may still be reading the buffer. Keep it until the game exits.
                 return Err(io::Error::other(
-                    "Windows did not finish loading UE4SS. Restart Rebirth before trying again.",
+                    "Windows did not finish loading the rePoser bridge. Restart Rebirth before trying again.",
                 ));
             }
             unsafe { VirtualFreeEx(process, remote, 0, MEM_RELEASE) };
@@ -630,62 +438,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn existing_ue4ss_bridge_preserves_loader_and_stages_payload_in_app_data() {
+    fn attach_recovers_a_queued_probe_and_preserves_other_commands() {
         let temp = tempfile::tempdir().unwrap();
-        let home = temp.path().join("app data");
-        let game = temp.path().join("Rebirth");
-        let runtime = game.join(BIN).join("ue4ss");
-        let mods = runtime.join("custom mods");
-        let scripts = mods.join("RetroFitsPortraitPose/Scripts");
-        fs::create_dir_all(&scripts).unwrap();
-        fs::write(game.join(BIN).join("ff7rebirth_.exe"), []).unwrap();
-        fs::write(runtime.join("UE4SS.dll"), "existing loader").unwrap();
-        fs::write(
-            runtime.join("UE4SS-settings.ini"),
-            "ModsFolderPath = custom mods\n",
-        )
-        .unwrap();
-        fs::write(mods.join("mods.txt"), "OtherMod : 1\n").unwrap();
-        fs::write(scripts.join("main.lua"), "previous rePoser").unwrap();
+        let bridge = Bridge::new(temp.path().to_owned());
+        bridge.send(STUDIO_PROBE).unwrap();
+        let error = wait_for_bridge(&bridge, Duration::ZERO).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        let command = temp.path().join("portrait-command.txt");
+        assert!(!command.exists());
 
-        assert!(!has_existing_bridge(&home, &game).unwrap());
-        install_existing_bridge_at(&home, &game, &mods).unwrap();
-        install_existing_bridge_at(&home, &game, &mods).unwrap();
-        assert!(has_existing_bridge(&home, &game).unwrap());
-        let folder = shared_bridge_folder(&home, &game).unwrap();
-        assert_eq!(fs::read(folder.join("main.lua")).unwrap(), SCRIPT);
-        fs::write(folder.join("main.lua"), "outdated payload").unwrap();
-        assert!(!has_existing_bridge(&home, &game).unwrap());
-        install_existing_bridge_at(&home, &game, &mods).unwrap();
-        assert!(has_existing_bridge(&home, &game).unwrap());
+        let id = bridge.send("close").unwrap();
+        let error = wait_for_bridge(&bridge, Duration::ZERO).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
         assert_eq!(
-            fs::read_to_string(scripts.join("main.lua")).unwrap(),
-            bootstrap(&folder)
+            fs::read_to_string(command).unwrap(),
+            format!("rfportrait_studio {id} close")
         );
-        assert!(scripts.parent().unwrap().join("enabled.txt").is_file());
-        let backups: Vec<_> = fs::read_dir(folder)
-            .unwrap()
-            .flatten()
-            .filter(|entry| {
-                entry
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with("previous-bridge-")
-            })
-            .collect();
-        assert_eq!(backups.len(), 1);
-        assert_eq!(
-            fs::read_to_string(backups[0].path()).unwrap(),
-            "previous rePoser"
-        );
-        assert_eq!(
-            fs::read_to_string(runtime.join("UE4SS.dll")).unwrap(),
-            "existing loader"
-        );
-        assert_eq!(
-            fs::read_to_string(mods.join("mods.txt")).unwrap(),
-            "OtherMod : 1\n"
-        );
-        assert!(!scripts.join("portrait-studio-native-launcher.txt").exists());
+    }
+
+    #[test]
+    fn stages_the_native_bridge_and_studio_script() {
+        let temp = tempfile::tempdir().unwrap();
+        let runtime = temp.path().join("running game");
+        stage_runtime(&runtime).unwrap();
+        stage_runtime(&runtime).unwrap();
+        assert!(fs::read(runtime.join(DLL_NAME)).unwrap().starts_with(b"MZ"));
+        assert_eq!(fs::read(runtime.join("studio.lua")).unwrap(), SCRIPT);
+        assert!(Bridge::new(runtime).installed());
     }
 }

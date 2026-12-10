@@ -136,7 +136,7 @@ impl Portrait {
         }
         if self.needs_mapping() {
             return Err(io::Error::other(
-                "UE4SS did not generate a valid Rebirth mapping file.",
+                "The rePoser bridge did not generate a valid Rebirth mapping file.",
             ));
         }
         let resources = crate::setup::app_data_dir()?.join("resources");

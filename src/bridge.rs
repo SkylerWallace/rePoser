@@ -12,6 +12,8 @@ use windows_sys::Win32::{
     System::Threading::CreateMutexW,
 };
 
+pub(crate) const STUDIO_PROBE: &str = "catalog @studio";
+
 fn wide(value: &OsStr) -> Vec<u16> {
     value.encode_wide().chain([0]).collect()
 }
@@ -118,7 +120,7 @@ impl Bridge {
     }
 
     pub fn installed(&self) -> bool {
-        self.0.join("main.lua").is_file()
+        self.0.join("studio.lua").is_file()
     }
 
     #[cfg(test)]
@@ -178,6 +180,14 @@ impl Bridge {
                 self.cleanup_stage(id);
             }
         }
+    }
+
+    pub(crate) fn pending_studio_probe(&self) -> Option<String> {
+        let command = fs::read_to_string(self.0.join("portrait-command.txt")).ok()?;
+        let (id, action) = command
+            .strip_prefix("rfportrait_studio ")?
+            .split_once(' ')?;
+        (action == STUDIO_PROBE && id.parse::<u128>().is_ok()).then(|| id.to_owned())
     }
 
     fn cleanup_stage(&self, id: &str) {

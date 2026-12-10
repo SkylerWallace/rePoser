@@ -62,28 +62,16 @@ pub fn connect(home: &Path, root: &Path) -> io::Result<crate::bridge::Bridge> {
     use crate::standalone;
     use std::time::{Duration, Instant};
 
-    let existing = standalone::existing_mods(home, root)?;
-    let install = existing.is_some() && !standalone::has_existing_bridge(home, root)?;
-    let active = desktop::game_active_at(root)?;
-    if (install || !active) && !can_launch(root) {
-        return Err(io::Error::other(
-            "Could not find the Rebirth launcher for this installation.",
-        ));
-    }
-    if install {
-        if active {
-            desktop::close_game_at(root)?;
-        }
-        standalone::install_existing_bridge_at(home, root, existing.as_deref().unwrap())?;
-    }
     if !desktop::game_active_at(root)? {
+        if !can_launch(root) {
+            return Err(io::Error::other(
+                "Could not find the Rebirth launcher for this installation.",
+            ));
+        }
         launch(root)?;
     }
     let deadline = Instant::now() + Duration::from_secs(120);
     desktop::wait_for_game_window(root, deadline)?;
-    if existing.is_some() {
-        standalone::wait_for_existing_loader(home, root, deadline)?;
-    }
     standalone::attach(home, root)
 }
 
@@ -92,14 +80,6 @@ pub fn attach_running(home: &Path, root: &Path) -> io::Result<crate::bridge::Bri
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(60);
     desktop::wait_for_game_window(root, deadline)?;
-    if standalone::existing_mods(home, root)?.is_some() {
-        if !standalone::has_existing_bridge(home, root)? {
-            return Err(io::Error::other(
-                "Choose Install and restart to add the bridge to the existing UE4SS installation.",
-            ));
-        }
-        standalone::wait_for_existing_loader(home, root, deadline)?;
-    }
     standalone::attach(home, root)
 }
 

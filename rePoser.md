@@ -1,6 +1,6 @@
 # rePoser guide
 
-Run `Launch-rePoser.cmd` or open `rePoser.exe`. Choose the setup action shown for your Rebirth installation. rePoser will start or attach to the game and restart it if the existing UE4SS needs its bridge. Pass `--game-root "path to FINAL FANTASY VII REBIRTH"` for a different installation.
+Run `Launch-rePoser.cmd` or open `rePoser.exe`. Choose **Attach** if Rebirth is running or **Launch game & attach** to start it. Pass `--game-root "path to FINAL FANTASY VII REBIRTH"` for a different installation.
 
 Open rePoser once to register its executable with the bridge. Press **Ctrl+Alt+F10** in Rebirth to launch rePoser or restore its window. Restart Rebirth after updating the bridge.
 
@@ -12,7 +12,7 @@ Tifa uses the original portrait studio's eyes, lashes, and lip shading where the
 
 rePoser checks Windows App Paths, PATH, and the standard Blender Foundation install folders for Blender. Use **Choose Blender** or **Change Blender** for a portable installation. The first Blender render downloads the CUE4Parse exporter and its .NET runtime from GitHub Releases. The first Tifa render also downloads her studio face pack. rePoser verifies each download and caches it under `%LOCALAPPDATA%\rePoser\resources`. Cached assets work offline. If the face pack is unavailable, Tifa renders with her exported materials.
 
-rePoser imports through Blender's built-in glTF importer. The first render in a new UE4SS session generates a mapping from the running game if the session has none. Restart Rebirth after updating the rePoser bridge.
+rePoser imports through Blender's built-in glTF importer. The first render in a Rebirth session generates asset type mappings from the running game if the session has none.
 
 1. Choose a character and open **Animations**. **Cutscenes** lists scenes with an indexed body clip and timing package for that character. **Gameplay** lists stock animation clips, including idle, movement, and combat. Search for `idle`, `combat`, or a clip name, then select a clip to preview it on a compatible outfit.
 2. Choose an outfit under **Character model** or select an animation to load it. Changing the model for the current character immediately refreshes the loaded animation or saved pose at the same position. The picker includes stock outfits, paths declared in installed outfit profiles, recognized standalone meshes in mounted plugin archives, and matching meshes already loaded in Rebirth. You can paste a compatible mesh’s Unreal object path. Tifa’s default outfit includes her Leather Gloves.
@@ -28,7 +28,7 @@ Animations are sorted by chapter by default, with unnumbered scenes at the end. 
 
 The preview accepts compatible skeletal meshes and can read the body mesh from a character Blueprint. The Beach Babes color variants also apply their authored swimsuit materials. Other material packs and extra Blueprint components may require separate preview support. A vanilla replacement uses the stock slot’s entry.
 
-Timing is read on demand from the local game using the Rust timing reader and the embedded retoc archive reader. rePoser reports layouts it cannot decode, including overlapping character sections or independently retimed facial tracks. The prototype uses UE4SS reflection and has been tested on Rebirth 1.004.
+Timing is read on demand from the local game using the Rust timing reader and the embedded retoc archive reader. rePoser reports layouts it cannot decode, including overlapping character sections or independently retimed facial tracks.
 
 **Character Only** stitches together the selected character’s authored body sections that overlap their visible spans. It skips hidden spans and gaps between animation sections, including during live scrubbing. **Full Scene** retains original timing and holds the previous shot’s final pose through visible gaps in animation. Scenes with unsupported visibility data use the indexed body sections. The game’s actor visibility setting can include characters outside the original camera frame.
 

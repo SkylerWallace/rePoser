@@ -29,7 +29,6 @@ windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_Secu
 
 [build-dependencies]
 find-msvc-tools = "0.1"
-zip = { version = "2.4", default-features = false, features = ["deflate", "zstd"] }
 
 [patch.crates-io]
 iced_tiny_skia = { path = "../sk-iced/renderer/iced_tiny_skia" }

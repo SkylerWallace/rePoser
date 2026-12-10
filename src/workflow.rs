@@ -533,7 +533,7 @@ impl Studio {
             notice: if installed {
                 "Choose a cutscene or saved pose.".into()
             } else {
-                "The rePoser UE4SS bridge is missing.".into()
+                "The rePoser native bridge is missing.".into()
             },
         };
         studio.apply_preferences(preferences);
@@ -1470,16 +1470,7 @@ impl Studio {
                     self.notice = "Choose Blender to render a Blender portrait.".into();
                     return Task::none();
                 };
-                let mapping = crate::setup::app_data_dir().and_then(|home| {
-                    crate::standalone::blender_mapping_path(&home, &self.desktop.game)
-                });
-                let mapping = match mapping {
-                    Ok(mapping) => mapping,
-                    Err(error) => {
-                        self.notice = error.to_string();
-                        return Task::none();
-                    }
-                };
+                let mapping = self.bridge.folder().join("Mappings.usmap");
                 const BLENDER_CHARACTERS: [&str; CHARACTERS.len()] = [
                     "cloud",
                     "barret",
@@ -2586,7 +2577,7 @@ impl Studio {
                 };
                 (request.sent.elapsed() >= Duration::from_secs(timeout)).then(|| {
                     self.bridge.withdraw(&request.id);
-                    Err("Rebirth did not respond. Check the game and UE4SS log.".into())
+                    Err("Rebirth did not respond. Check the rePoser native bridge log.".into())
                 })
             });
             if let Some(result) = result {

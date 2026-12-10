@@ -1,0 +1,2 @@
+# Preserve trailing blank lines in the upstream Lua source.
+vendor/lua/src/** whitespace=-blank-at-eof

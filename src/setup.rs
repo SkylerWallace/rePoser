@@ -70,15 +70,9 @@ pub(super) struct Detected {
     game: Option<PathBuf>,
     active: bool,
     bridge: Option<crate::bridge::Bridge>,
-    existing_ue4ss: bool,
-    bridge_added: bool,
 }
 
 impl Detected {
-    fn needs_bridge(&self) -> bool {
-        self.existing_ue4ss && !self.bridge_added
-    }
-
     fn ready(&self) -> bool {
         self.active && self.bridge.is_some()
     }
@@ -212,10 +206,12 @@ impl App {
                         | crate::workflow::Action::ShowFrame(_)
                         | crate::workflow::Action::Transparent(_)
                         | crate::workflow::Action::ScreenshotFolder(_)
-                ) | Message::Job(crate::workflow::JobResult::Folder(
-                    crate::workflow::Folder::Screenshot,
-                    Some(_)
-                ) | crate::workflow::JobResult::BlenderExecutable(Some(_)))
+                ) | Message::Job(
+                    crate::workflow::JobResult::Folder(
+                        crate::workflow::Folder::Screenshot,
+                        Some(_)
+                    ) | crate::workflow::JobResult::BlenderExecutable(Some(_))
+                )
             );
             let studio = self.studio.as_mut().unwrap();
             let previous_folder = matches!(
@@ -517,9 +513,6 @@ impl Setup {
     fn start(&mut self, job: Job) -> Task<Message> {
         self.working = true;
         self.notice = match job {
-            Job::Connect if self.detected.needs_bridge() => {
-                "Installing the bridge, starting Rebirth, and connecting…"
-            }
             Job::Connect | Job::AutoAttach => "Connecting to Rebirth…",
             Job::Browse => "Waiting for game folder selection…",
             Job::SetPath => "Checking the game directory…",
@@ -561,9 +554,6 @@ impl Setup {
                             report.bridge = crate::standalone::connected(&home, game)?;
                         }
                         report.active = desktop::game_active_at(game)?;
-                        report.existing_ue4ss =
-                            crate::standalone::existing_mods(&home, game)?.is_some();
-                        report.bridge_added = crate::standalone::has_existing_bridge(&home, game)?;
                     }
                     Ok(report)
                 })();
@@ -612,8 +602,6 @@ impl Setup {
             && self.detected.bridge.is_none()
             && self.path_draft.is_none()
             && !self.auto_attach_attempted
-            && !self.detected.needs_bridge()
-            && (crate::standalone::available() || self.detected.existing_ue4ss)
         {
             self.auto_attach_attempted = true;
             return self.start(Job::AutoAttach);
@@ -642,21 +630,16 @@ impl Setup {
         );
         let preferences = &settings.preferences;
         let game = self.detected.game.as_deref();
-        let bundled = crate::standalone::available();
-        let needs_bridge = self.detected.needs_bridge();
         let mut panel = column![text("Game installation").size(19)].spacing(8);
         {
-            let label = match (needs_bridge, self.detected.active) {
-                (true, true) => "Install and restart",
-                (true, false) => "Install and launch",
-                (false, true) => "Attach",
-                (false, false) => "Launch game & attach",
+            let label = if self.detected.active {
+                "Attach"
+            } else {
+                "Launch game & attach"
             };
             let enabled = !self.working
                 && self.path_draft.is_none()
-                && (bundled || self.detected.existing_ue4ss)
-                && (self.detected.active && !needs_bridge
-                    || game.is_some_and(installation::can_launch));
+                && (self.detected.active || game.is_some_and(installation::can_launch));
             panel = panel.push(
                 row![
                     text("FINAL FANTASY VII REBIRTH").size(16).width(Fill),
@@ -698,14 +681,6 @@ impl Setup {
         );
         if self.path_draft.is_some() && !self.working {
             panel = panel.push(text("Press Enter to use this folder.").size(13));
-        }
-        if needs_bridge {
-            let description = if self.detected.active {
-                "Save your game first. rePoser will add its bridge to UE4SS and restart Rebirth."
-            } else {
-                "rePoser will add its bridge to the existing UE4SS installation."
-            };
-            panel = panel.push(text(description).size(13));
         }
         for title in FutureGame::ALL {
             let directory = match title {
@@ -752,9 +727,6 @@ impl Setup {
         ]
         .align_y(iced::Center);
         let mut content = column![header, panel].spacing(16);
-        if !bundled && !self.detected.existing_ue4ss {
-            content = content.push(text("This build has no bundled UE4SS runtime."));
-        }
         if !self.notice.is_empty() {
             content = content.push(text(&self.notice).size(13));
         }
@@ -784,16 +756,23 @@ pub(super) fn app_data_dir() -> io::Result<PathBuf> {
 pub(super) fn prepare_resources() -> io::Result<PathBuf> {
     let resources = app_data_dir()?.join("resources");
     fs::create_dir_all(&resources)?;
-    let license = resources.join("retoc.LICENSE");
-    if !license.exists() {
-        fs::write(license, include_bytes!("../retoc.LICENSE"))?;
-    }
-    let font_license = resources.join("CascadiaMono.LICENSE");
-    if !font_license.exists() {
-        fs::write(
-            font_license,
+    let licenses: [(&str, &[u8]); 4] = [
+        ("retoc.LICENSE", include_bytes!("../retoc.LICENSE")),
+        (
+            "CascadiaMono.LICENSE",
             include_bytes!("../assets/CascadiaMono.LICENSE"),
-        )?;
+        ),
+        ("Lua.LICENSE", include_bytes!("../vendor/lua/LICENSE")),
+        (
+            "rebirth_addr.LICENSE",
+            include_bytes!("../vendor/rebirth_addr/LICENSE"),
+        ),
+    ];
+    for (name, contents) in licenses {
+        let license = resources.join(name);
+        if !license.exists() {
+            fs::write(license, contents)?;
+        }
     }
     Ok(resources)
 }
