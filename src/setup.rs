@@ -139,6 +139,14 @@ impl App {
         if let Message::Update(update) = message {
             return self.update_release(update);
         }
+        match message {
+            Message::SaveWorkspace => {
+                self.save_workspace();
+                return Task::none();
+            }
+            Message::CloseWindow(_) => self.save_workspace(),
+            _ => {}
+        }
         if matches!(message, Message::CloseWindow(_))
             && (self.studio.is_some() || !self.setup.working)
             && self.settings.preferences.update_mode == updates::Mode::Update
@@ -159,6 +167,7 @@ impl App {
                 Message::Setup(SetupMessage::PollGame) | Message::CloseWindow(_)
             ) && self.setup.refresh_active() == Some(false)
             {
+                self.save_workspace();
                 let closing = self.studio.take().unwrap().finish_after_game_exit();
                 let window = match message {
                     Message::CloseWindow(id) => Some(id),
@@ -177,6 +186,13 @@ impl App {
                 }
                 message => message,
             };
+            let workspace_drop = matches!(
+                message,
+                Message::Layout(crate::layout::LayoutMessage::DragPanel(
+                    iced::widget::pane_grid::DragEvent::Dropped { .. },
+                    _
+                ))
+            );
             let save = matches!(
                 message,
                 Message::Layout(
@@ -188,7 +204,6 @@ impl App {
                         | crate::workflow::Action::Tracking(_)
                         | crate::workflow::Action::CapturePoseThumbnail(_)
                         | crate::workflow::Action::Physics(_)
-                        | crate::workflow::Action::Wind(_)
                         | crate::workflow::Action::Portrait(_)
                         | crate::workflow::Action::ShopPortrait
                         | crate::workflow::Action::Lighting(_)
@@ -226,7 +241,10 @@ impl App {
                     &mut self.settings.preferences,
                     previous_folder.is_some_and(|folder| folder != studio.saved_directory()),
                 );
-                self.save_preferences(previous);
+                self.save_preferences(&previous);
+            }
+            if workspace_drop {
+                self.save_workspace();
             }
             return self.scope_studio_task(task);
         }
@@ -235,7 +253,7 @@ impl App {
             Message::Setup(SetupMessage::EditFuturePath(game, path)) => {
                 let previous = self.settings.preferences.clone();
                 *game.directory(&mut self.settings.preferences) = path.replace('/', "\\");
-                self.save_preferences(previous);
+                self.save_preferences(&previous);
                 Task::none()
             }
             Message::Setup(SetupMessage::BrowseFuture(game)) => {
@@ -265,6 +283,13 @@ impl App {
     }
 
     fn change_settings(&mut self, change: Change) -> Task<Message> {
+        if matches!(change, Change::ResetLayout)
+            && let Some(studio) = &mut self.studio
+        {
+            studio.reset_workspace();
+            self.save_workspace();
+            return Task::none();
+        }
         let previous = self.settings.preferences.clone();
         let p = &mut self.settings.preferences;
         match change {
@@ -285,6 +310,7 @@ impl App {
             Change::ConfirmDelete(value) => p.confirm_delete = value,
             Change::AlternatingRows(value) => p.alternating_rows = value,
             Change::UpdateMode(mode) => p.update_mode = mode,
+            Change::ResetLayout => p.panel_layout.clear(),
             Change::Restore => {
                 *p = Preferences {
                     remake_directory: previous.remake_directory.clone(),
@@ -306,7 +332,7 @@ impl App {
         let level_changed = previous.always_on_top != p.always_on_top;
         let update_mode = p.update_mode;
         let update_mode_changed = previous.update_mode != update_mode;
-        self.save_preferences(previous);
+        self.save_preferences(&previous);
         let updater = if update_mode_changed && update_mode != updates::Mode::Manual {
             if update_mode == updates::Mode::Update && self.settings.updates.release.is_some() {
                 self.download_update(false)
@@ -426,9 +452,24 @@ impl App {
         Task::none()
     }
 
-    fn save_preferences(&mut self, previous: Preferences) {
-        if self.settings.preferences == previous {
+    fn save_workspace(&mut self) {
+        let Some(studio) = &self.studio else {
             return;
+        };
+        let layout = studio.saved_workspace();
+        if self.settings.preferences.panel_layout == layout {
+            return;
+        }
+        let previous = self.settings.preferences.clone();
+        self.settings.preferences.panel_layout = layout;
+        if !self.save_preferences(&previous) {
+            self.settings.preferences.panel_layout = previous.panel_layout;
+        }
+    }
+
+    fn save_preferences(&mut self, previous: &Preferences) -> bool {
+        if &self.settings.preferences == previous {
+            return true;
         }
         self.settings_error = None;
         if let Err(error) = self.settings.preferences.save() {
@@ -437,7 +478,9 @@ impl App {
             } else {
                 self.settings_error = Some(format!("Could not save settings. {error}"));
             }
+            return false;
         }
+        true
     }
 
     pub fn subscription(&self) -> Subscription<Message> {

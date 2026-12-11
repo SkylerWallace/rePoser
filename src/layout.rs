@@ -6,14 +6,16 @@ use super::{
     },
 };
 use iced::{
-    Element, Fill, Length,
-    widget::{Column, Row, button, column, container, row, svg, text},
+    Element, Fill, Length, Size,
+    widget::{
+        Column, Row, button, column, container, pane_grid, responsive, row, scrollable, svg, text,
+    },
 };
 use sk_iced::{
     components::{
-        Appearance, Button, ButtonTone, ColumnResize, DataTable, Dropdown, ExpandableCard,
-        FormField, HeaderResize, Panel, ScrollArea, Scrollbar, Slider, Tab, TableHeader, Tooltip,
-        UiContext, VirtualList,
+        Appearance, Button, ButtonTone, ColumnResize, DataTable, Dropdown, FormField, HeaderResize,
+        Panel, ScrollArea, Scrollbar, Slider, SplitLayout, Tab, TableHeader, Tooltip, UiContext,
+        VirtualList,
     },
     motion::Policy,
     palette,
@@ -27,11 +29,16 @@ use std::{
     sync::OnceLock,
 };
 
-const PAGE_GUTTER: u16 = 16;
+mod workspace;
+use workspace::Panel as WorkspacePanel;
+
+const PAGE_GUTTER: u16 = 8;
 const ROW_HEIGHT: f32 = 22.;
-const LIST_HEIGHT: f32 = ROW_HEIGHT * 10.;
-// Leave room for the Animations search, table header, timeline, jump markers and playback options.
-const BROWSER_HEIGHT: f32 = LIST_HEIGHT + 158.;
+const PANEL_PADDING: f32 = 10.;
+const TITLE_SIDE_PADDING: f32 = 6.;
+const TITLE_TOP_PADDING: f32 = 4.;
+const BROWSER_TAB_HEIGHT: f32 = 40.;
+const SCREENSHOT_SINGLE_COLUMN_HEIGHT: f32 = 368.;
 const FAVORITE_WIDTH: f32 = 76.;
 const FAVORITE_MINIMUM: f32 = 68.;
 const GAMEPLAY_MINIMUMS: [f32; 3] = [108., 68., FAVORITE_MINIMUM];
@@ -47,10 +54,10 @@ pub(super) enum Page {
 
 #[derive(Debug, Clone)]
 pub(super) enum LayoutMessage {
-    Resize(f32),
-    ToggleSettings(SettingsSection),
-    ResizeColumn(usize, f32),
-    ResizeGameplayColumn(usize, f32),
+    ResizePanel(pane_grid::ResizeEvent, Size),
+    DragPanel(pane_grid::DragEvent, Size),
+    ResizeColumn(usize, f32, f32),
+    ResizeGameplayColumn(usize, f32, f32),
     ResizePoseFavorites(f32),
     Page(Page),
     Search(String),
@@ -343,17 +350,10 @@ impl Favorites {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(super) enum SettingsSection {
-    View,
-    Pose,
-    Screenshot,
-}
-
 pub(super) struct Layout {
-    settings_open: [bool; 3],
     page: Page,
-    width: f32,
+    workspace: Option<pane_grid::State<WorkspacePanel>>,
+    dragging_panel: Option<pane_grid::Pane>,
     search: String,
     gameplay: bool,
     gameplay_clips: Vec<&'static str>,
@@ -403,11 +403,11 @@ impl Layout {
         self.page == Page::PoseEditor
     }
 
-    pub(super) fn new(width: f32) -> Self {
+    pub(super) fn new() -> Self {
         let mut layout = Self {
             page: Page::Animations,
-            width,
-            settings_open: [true; 3],
+            workspace: None,
+            dragging_panel: None,
             search: String::new(),
             gameplay: false,
             gameplay_clips: character_gameplay_clips("PC0002"),
@@ -536,17 +536,33 @@ impl Layout {
 
     pub(super) fn update(&mut self, message: LayoutMessage) -> io::Result<()> {
         match message {
-            LayoutMessage::Resize(width) => self.width = width,
-            LayoutMessage::ToggleSettings(section) => {
-                let open = &mut self.settings_open[section as usize];
-                *open = !*open;
+            LayoutMessage::ResizePanel(event, viewport) => {
+                let grid = self
+                    .workspace
+                    .get_or_insert_with(|| workspace::startup_grid().clone());
+                grid.resize(event.split, event.ratio);
+                workspace::fit_dividers(grid, viewport);
             }
-            LayoutMessage::ResizeColumn(index, width) => {
-                self.column_widths = fitted_columns(self.column_widths, self.width);
+            LayoutMessage::DragPanel(pane_grid::DragEvent::Dropped { pane, target }, viewport) => {
+                self.dragging_panel = None;
+                let grid = self
+                    .workspace
+                    .get_or_insert_with(|| workspace::startup_grid().clone());
+                grid.drop(pane, target);
+                workspace::fit_dividers(grid, viewport);
+            }
+            LayoutMessage::DragPanel(pane_grid::DragEvent::Picked { pane }, _) => {
+                self.dragging_panel = Some(pane)
+            }
+            LayoutMessage::DragPanel(pane_grid::DragEvent::Canceled { .. }, _) => {
+                self.dragging_panel = None
+            }
+            LayoutMessage::ResizeColumn(index, width, panel_width) => {
+                self.column_widths = fitted_columns(self.column_widths, panel_width);
                 self.column_widths[index] = width;
             }
-            LayoutMessage::ResizeGameplayColumn(index, width) => {
-                let (minimums, budget) = gameplay_columns(self.width);
+            LayoutMessage::ResizeGameplayColumn(index, width, panel_width) => {
+                let (minimums, budget) = gameplay_columns(panel_width);
                 self.gameplay_widths = fitted_widths(self.gameplay_widths, minimums, budget);
                 self.gameplay_widths[index] = width;
             }
@@ -603,6 +619,8 @@ impl Layout {
     }
 
     pub(super) fn apply_preferences(&mut self, p: &super::settings::Preferences) {
+        self.workspace = workspace::decode(&p.panel_layout);
+        self.dragging_panel = None;
         self.alternating_rows = p.alternating_rows;
         self.sort = SceneColumn::ALL
             .into_iter()
@@ -624,6 +642,17 @@ impl Layout {
         p.pose_descending = self.pose_descending;
     }
 
+    pub(super) fn saved_workspace(&self) -> String {
+        self.workspace
+            .as_ref()
+            .map_or_else(String::new, workspace::encode)
+    }
+
+    pub(super) fn reset_workspace(&mut self) {
+        self.workspace = None;
+        self.dragging_panel = None;
+    }
+
     pub(super) fn view<'a>(
         &'a self,
         studio: &'a Studio,
@@ -634,6 +663,123 @@ impl Layout {
         let appearance = Appearance::fixed(iced::Font::DEFAULT, tokens);
         let policy = Policy::detect();
         let ui = UiContext::new(appearance, policy);
+        let base = column![
+            activity_header(ui, studio, settings),
+            responsive(move |size| self.workspace(ui, studio, size)),
+            studio.keyboard_camera.then(|| camera_controls_banner(ui)),
+        ]
+        .height(Fill)
+        .into();
+        if self.browsing_poses() {
+            super::pose_menu::shell(base, ui, studio)
+        } else {
+            base
+        }
+    }
+
+    fn workspace<'a>(
+        &'a self,
+        ui: UiContext,
+        studio: &'a Studio,
+        viewport: Size,
+    ) -> Element<'a, Message> {
+        let grid = self
+            .workspace
+            .as_ref()
+            .unwrap_or_else(|| workspace::startup_grid());
+        let (content_viewport, padding) = workspace::content_viewport(grid, viewport);
+        let size = workspace::canvas_size(grid, content_viewport, self.workspace.is_none());
+        let regions = grid
+            .layout()
+            .pane_regions(workspace::GAP, workspace::MIN_PANEL_SIZE, size);
+        let panes = SplitLayout::new(grid, |pane, panel, _| {
+            self.workspace_panel(ui, studio, *panel, regions[&pane].size())
+        })
+        .width(size.width)
+        .height(size.height)
+        .spacing(workspace::GAP)
+        .min_size(workspace::MIN_PANEL_SIZE)
+        .on_resize(2, move |event| {
+            Message::Layout(LayoutMessage::ResizePanel(event, viewport))
+        })
+        .build()
+        .on_drag(move |event| Message::Layout(LayoutMessage::DragPanel(event, viewport)))
+        .style(workspace::pane_style);
+        let panes =
+            iced::widget::stack![panes, workspace::snap_preview(self.dragging_panel, regions)]
+                .width(size.width)
+                .height(size.height);
+        let content = container(panes).padding(padding);
+        container(
+            ScrollArea::new(ui.appearance, content)
+                .direction(scrollable::Direction::Both {
+                    vertical: workspace_scrollbar().build(),
+                    horizontal: workspace_scrollbar().build(),
+                })
+                .width(Fill)
+                .height(Fill)
+                .build(),
+        )
+        .padding(PAGE_GUTTER)
+        .width(Fill)
+        .height(Fill)
+        .into()
+    }
+
+    fn workspace_panel<'a>(
+        &'a self,
+        ui: UiContext,
+        studio: &'a Studio,
+        panel: WorkspacePanel,
+        size: Size,
+    ) -> pane_grid::Content<'a, Message> {
+        use WorkspacePanel::{Browser, Character, Pose, Screenshot, View};
+        let controls_width = size.width - workspace::GRIP_WIDTH - 2. * TITLE_SIDE_PADDING;
+        let controls: Element<'_, _> = match panel {
+            Character => container(character_tabs(ui, studio, controls_width))
+                .width(controls_width)
+                .into(),
+            Browser => container(self.browser_tabs(ui, controls_width))
+                .width(controls_width)
+                .into(),
+            View => panel_heading("View", controls_width),
+            Pose => panel_heading("Pose", controls_width),
+            Screenshot => panel_heading("Screenshot", controls_width),
+        };
+        let row_height = match panel {
+            Browser => BROWSER_TAB_HEIGHT,
+            Character => 30.,
+            _ => 28.,
+        };
+        let title = panel_title(ui, controls, row_height);
+        let title = if panel == Character {
+            title.style(move |theme| character_tab_track(ui, theme))
+        } else {
+            title
+        };
+
+        let width = size.width - 2. * PANEL_PADDING;
+        let body = match panel {
+            Character => self.identity(ui, studio, width),
+            Browser => self.browser(ui, studio, width),
+            View => view_panel(ui, studio),
+            Pose => pose_panel(ui, studio, width),
+            Screenshot => {
+                let height = size.height - row_height - TITLE_TOP_PADDING - 2. * PANEL_PADDING;
+                screenshot_panel(ui, studio, height)
+            }
+        };
+        let body = container(body)
+            .padding(PANEL_PADDING)
+            .width(Fill)
+            .height(Fill)
+            .clip(true);
+        pane_grid::Content::new(body)
+            .title_bar(title)
+            .style(move |theme| ui.appearance.tokens(theme).panel(false))
+    }
+
+    fn identity<'a>(&self, ui: UiContext, studio: &'a Studio, width: f32) -> Element<'a, Message> {
         let busy = studio.busy();
         let outfit = ui
             .text_input("Unreal object path", &studio.mesh)
@@ -658,8 +804,7 @@ impl Layout {
         .width(Fill)
         .enabled(!busy)
         .build();
-        let identity = column![
-            character_tabs(ui, studio, self.width),
+        column![
             row![
                 column![
                     text("Character"),
@@ -679,7 +824,7 @@ impl Layout {
                     )
                 ]
                 .spacing(4)
-                .width(if self.width < 480. { 96 } else { 140 }),
+                .width(if width < 428. { 96 } else { 140 }),
                 column![
                     text("Character model"),
                     row![model, options].spacing(6).align_y(iced::Center)
@@ -701,9 +846,12 @@ impl Layout {
             .spacing(6)
             .align_y(iced::Center),
         ]
-        .spacing(6);
+        .spacing(6)
+        .into()
+    }
 
-        let tabs = Row::with_children(
+    fn browser_tabs(&self, ui: UiContext, width: f32) -> Element<'static, Message> {
+        Row::with_children(
             [
                 (Page::Animations, "Animations"),
                 (Page::SavedPoses, "Saved Poses"),
@@ -716,7 +864,7 @@ impl Layout {
                     Message::Layout(LayoutMessage::Page(page)),
                     label,
                     self.page == page,
-                    if self.width < 560. {
+                    if width < 522. {
                         Fill
                     } else {
                         Length::Fixed(126.)
@@ -724,110 +872,29 @@ impl Layout {
                 )
             }),
         )
-        .spacing(6);
-
-        let two_columns = self.width >= 900.;
-        let list_height = if two_columns {
-            LIST_HEIGHT - 3. * ROW_HEIGHT
-        } else {
-            LIST_HEIGHT
-        };
-        let browser = match self.page {
-            Page::Animations => self.animations(ui, studio, list_height),
-            Page::SavedPoses => saved_poses(ui, studio, self),
-            Page::PoseEditor => pose_editor(ui, studio, list_height),
-            Page::LightingEditor => lighting_editor(ui, studio, self.width),
-        };
-        let browser = container(browser)
-            .width(Fill)
-            .height(BROWSER_HEIGHT - LIST_HEIGHT + list_height);
-        let view = self.settings_card(ui, SettingsSection::View, move || view_panel(ui, studio));
-        let pose = self.settings_card(ui, SettingsSection::Pose, move || pose_panel(ui, studio));
-        let screenshot = self.settings_card(ui, SettingsSection::Screenshot, move || {
-            screenshot_panel(ui, studio)
-        });
-        let controls: Element<'_, _> = if two_columns {
-            row![
-                container(view).width(300),
-                column![pose, screenshot].spacing(12).width(Fill)
-            ]
-            .spacing(12)
-            .into()
-        } else {
-            column![view, pose, screenshot].spacing(12).into()
-        };
-        let body = column![
-            panel(ui, identity),
-            panel(ui, column![tabs, browser].spacing(12)),
-            controls,
-        ]
-        .spacing(12)
-        .padding(PAGE_GUTTER);
-        let base = column![
-            activity_header(ui, studio, settings),
-            ScrollArea::new(ui.appearance, body)
-                .height(Fill)
-                .width(Fill)
-                .vertical(Scrollbar::embedded().spacing(0))
-                .build(),
-            studio.keyboard_camera.then(|| camera_controls_banner(ui)),
-        ]
-        .height(Fill)
-        .into();
-        if self.browsing_poses() {
-            super::pose_menu::shell(base, ui, studio)
-        } else {
-            base
-        }
+        .spacing(6)
+        .into()
     }
 
-    fn settings_card<'a>(
-        &self,
+    fn browser<'a>(
+        &'a self,
         ui: UiContext,
-        section: SettingsSection,
-        body: impl Fn() -> Element<'a, Message> + 'a,
+        studio: &'a Studio,
+        width: f32,
     ) -> Element<'a, Message> {
-        let open = self.settings_open[section as usize];
-        let label = match section {
-            SettingsSection::View => "View",
-            SettingsSection::Pose => "Pose",
-            SettingsSection::Screenshot => "Screenshot",
-        };
-        let header = ui
-            .button(label)
-            .content(row![
-                text(label).width(Fill),
-                text(if open { "▾" } else { "▸" })
-            ])
-            .width(Fill)
-            .style(move |theme, status| {
-                let tokens = ui.appearance.tokens(theme);
-                button::Style {
-                    background: match status {
-                        button::Status::Hovered | button::Status::Pressed => {
-                            Some(blend(tokens.surface, tokens.text, tokens.opacity_hover).into())
-                        }
-                        _ => None,
-                    },
-                    text_color: color(tokens.text),
-                    ..Default::default()
-                }
-            })
-            .feedback(false)
-            .on_press(Message::Layout(LayoutMessage::ToggleSettings(section)))
-            .build();
-        ExpandableCard::new(ui.appearance, ui.motion, header)
-            .expanded(open)
-            .animated(false)
-            .body(move || container(body()).padding([6, 10]).width(Fill).into())
-            .build()
+        match self.page {
+            Page::Animations => self.animations(ui, studio, width),
+            Page::SavedPoses => saved_poses(ui, studio, self, width),
+            Page::PoseEditor => pose_editor(ui, studio),
+            Page::LightingEditor => lighting_editor(ui, studio, width),
+        }
     }
 
     fn animations<'a>(
         &'a self,
         ui: UiContext,
         studio: &'a Studio,
-        list_height: f32,
+        width: f32,
     ) -> Element<'a, Message> {
         let source = ui
             .segmented()
@@ -848,9 +915,9 @@ impl Layout {
             .on_input(|value| Message::Layout(LayoutMessage::Search(value)))
             .build();
         let table = if self.gameplay {
-            self.gameplay_table(ui, studio, list_height)
+            self.gameplay_table(ui, studio, width)
         } else {
-            self.cutscene_table(ui, studio, list_height)
+            self.cutscene_table(ui, studio, width)
         };
         let filters = row![source, search].spacing(6).align_y(iced::Center);
         self.animation_transport(ui, studio, column![filters, table].spacing(6))
@@ -860,9 +927,9 @@ impl Layout {
         &'a self,
         ui: UiContext,
         studio: &'a Studio,
-        list_height: f32,
+        panel_width: f32,
     ) -> Element<'a, Message> {
-        let (minimums, budget) = gameplay_columns(self.width);
+        let (minimums, budget) = gameplay_columns(panel_width);
         let widths = fitted_widths(self.gameplay_widths, minimums, budget);
         let header = animation_header(
             ui,
@@ -879,7 +946,7 @@ impl Layout {
             minimums,
             budget,
             self.gameplay_descending,
-            LayoutMessage::ResizeGameplayColumn,
+            move |index, width| LayoutMessage::ResizeGameplayColumn(index, width, panel_width),
             |index| LayoutMessage::SortGameplay(GameplayColumn::ALL[index]),
         );
         let rows = VirtualList::new(
@@ -923,23 +990,25 @@ impl Layout {
         let results: Element<'_, _> = if self.visible.is_empty() {
             container(text("No matching gameplay animations."))
                 .padding(10)
-                .height(list_height)
                 .into()
         } else {
-            container(rows).height(list_height).width(Fill).into()
+            rows
         };
-        DataTable::new(header, results).width(Fill).build().into()
+        DataTable::new(header, results)
+            .width(Fill)
+            .height(Fill)
+            .into()
     }
 
     fn cutscene_table<'a>(
         &'a self,
         ui: UiContext,
         studio: &'a Studio,
-        list_height: f32,
+        panel_width: f32,
     ) -> Element<'a, Message> {
         // Reserve room for the rightmost text column, table padding, and the list rail.
-        let (min_widths, budget) = column_budget(self.width);
-        let widths = fitted_columns(self.column_widths, self.width);
+        let (min_widths, budget) = column_budget(panel_width);
+        let widths = fitted_columns(self.column_widths, panel_width);
         let width_index = |index| match SceneColumn::ALL[index] {
             SceneColumn::Description => None,
             SceneColumn::Favorite => Some(3),
@@ -963,7 +1032,7 @@ impl Layout {
             min_widths,
             budget,
             self.descending,
-            LayoutMessage::ResizeColumn,
+            move |index, width| LayoutMessage::ResizeColumn(index, width, panel_width),
             |index| LayoutMessage::Sort(SceneColumn::ALL[index]),
         );
         let items = VirtualList::new(
@@ -1004,14 +1073,14 @@ impl Layout {
         .row_height(ROW_HEIGHT)
         .build();
         let results: Element<'_, _> = if self.visible.is_empty() {
-            container(text("No matching cutscenes."))
-                .padding(10)
-                .height(list_height)
-                .into()
+            container(text("No matching cutscenes.")).padding(10).into()
         } else {
-            container(items).height(list_height).width(Fill).into()
+            items
         };
-        DataTable::new(header, results).width(Fill).build().into()
+        DataTable::new(header, results)
+            .width(Fill)
+            .height(Fill)
+            .into()
     }
 
     fn animation_transport<'a>(
@@ -1105,15 +1174,38 @@ impl Layout {
                 .size(13),
             );
         }
-        content.push(modes).into()
+        content.push(modes).height(Fill).into()
     }
 }
 
-fn panel<'a>(ui: UiContext, body: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
-    Panel::new(ui.appearance, body)
-        .width(Fill)
-        .padding(10)
+fn panel_title(
+    ui: UiContext,
+    controls: Element<'_, Message>,
+    row_height: f32,
+) -> pane_grid::TitleBar<'_, Message> {
+    pane_grid::TitleBar::new(workspace::grip(ui.appearance, row_height))
+        .controls(controls)
+        .always_show_controls()
+        .padding(iced::Padding {
+            left: TITLE_SIDE_PADDING + workspace::GRIP_WIDTH,
+            right: TITLE_SIDE_PADDING,
+            top: TITLE_TOP_PADDING,
+            bottom: 0.,
+        })
+}
+
+fn panel_heading(label: &'static str, width: f32) -> Element<'static, Message> {
+    container(text(label))
+        .width(width)
+        .center_y(28)
+        .padding([0, 5])
         .into()
+}
+
+fn workspace_scrollbar() -> Scrollbar {
+    Scrollbar::new()
+        .width(4)
+        .scroller_width(workspace::SCROLLBAR_WIDTH)
 }
 
 fn action_button(
@@ -1160,18 +1252,16 @@ where
     .build()
 }
 
-fn save_folder_row<'a>(
+fn save_folder_row(
     ui: UiContext,
     path: &std::path::Path,
     folder: Folder,
     edit: fn(String) -> Action,
-    save: Element<'a, Message>,
-) -> Element<'a, Message> {
+) -> Element<'static, Message> {
     row![
         text("Save to").size(13),
         super::path_input::field(ui, path, move |value| Message::Action(edit(value)), None),
         action_button(ui, "Browse…", Action::Folder(folder), true),
-        save,
     ]
     .spacing(6)
     .align_y(iced::Alignment::Center)
@@ -1337,14 +1427,11 @@ fn outfit_options<'a>(
     let content = Panel::new(
         ui.appearance,
         container(
-            ScrollArea::new(
-                ui.appearance,
-                container(menu).width(Fill).padding(PAGE_GUTTER),
-            )
-            .width(Fill)
-            .height(Length::Shrink)
-            .vertical(Scrollbar::embedded().spacing(0))
-            .build(),
+            ScrollArea::new(ui.appearance, container(menu).width(Fill).padding(16))
+                .width(Fill)
+                .height(Length::Shrink)
+                .vertical(Scrollbar::embedded().spacing(0))
+                .build(),
         )
         .max_height(360),
     )
@@ -1361,9 +1448,7 @@ fn character_tabs(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Mes
     use sk_iced::components::{TabBar, TabSizing};
 
     let count = studio.character_tabs().len();
-    let width = TabSizing::new()
-        .reserved(2. * f32::from(PAGE_GUTTER) + 58.)
-        .width(width, count);
+    let width = TabSizing::new().reserved(38.).width(width, count);
     let current = studio.selected_character_tab();
     let enabled = studio.can_change_character_tabs();
     let mut selected_index = 0;
@@ -1460,15 +1545,25 @@ fn studio_tab_strip<'a>(
             left: 3.,
             ..Default::default()
         })
-        .style(move |theme| {
-            let tokens = ui.appearance.tokens(theme);
-            tokens
-                .visual
-                .tab_bar
-                .unwrap_or_default()
-                .container_style(tokens.surface())
-        })
         .into()
+}
+
+fn tab_track(ui: UiContext, theme: &iced::Theme) -> container::Style {
+    let tokens = ui.appearance.tokens(theme);
+    tokens
+        .visual
+        .tab_bar
+        .unwrap_or_default()
+        .container_style(tokens.surface())
+}
+
+fn character_tab_track(ui: UiContext, theme: &iced::Theme) -> container::Style {
+    let mut track = tab_track(ui, theme);
+    let mut border = ui.appearance.tokens(theme).panel(false).border;
+    border.radius.bottom_left = 0.;
+    border.radius.bottom_right = 0.;
+    track.border = border;
+    track
 }
 
 fn studio_tab(
@@ -1535,11 +1630,16 @@ fn studio_tab(
     TabSurface::new(ui.appearance, content, selected).build()
 }
 
-fn saved_poses<'a>(ui: UiContext, studio: &'a Studio, layout: &'a Layout) -> Element<'a, Message> {
+fn saved_poses<'a>(
+    ui: UiContext,
+    studio: &'a Studio,
+    layout: &'a Layout,
+    width: f32,
+) -> Element<'a, Message> {
     let matches = visible_saved_poses(studio, layout);
     let results = match layout.saved_pose_view {
-        SavedPoseView::List => saved_pose_list(ui, studio, layout, matches),
-        SavedPoseView::Grid => saved_pose_grid(ui, studio, layout, matches),
+        SavedPoseView::List => saved_pose_list(ui, studio, layout, matches, width),
+        SavedPoseView::Grid => saved_pose_grid(ui, studio, layout, matches, width),
     };
     column![
         folder_navigation(
@@ -1691,6 +1791,7 @@ fn saved_pose_list<'a>(
     studio: &'a Studio,
     layout: &'a Layout,
     matches: Vec<&'a super::desktop::SavedPose>,
+    width: f32,
 ) -> Element<'a, Message> {
     let heading = |column: PoseColumn, width: Length| {
         let indicator = if layout.pose_sort != column {
@@ -1708,7 +1809,7 @@ fn saved_pose_list<'a>(
             .on_press(Message::Layout(LayoutMessage::SortPose(column)))
             .build()
     };
-    let favorite_maximum = (layout.width - 228.).max(FAVORITE_MINIMUM);
+    let favorite_maximum = (width - 176.).max(FAVORITE_MINIMUM);
     let favorite_width = layout.pose_favorite_width.min(favorite_maximum);
     let divider = ColumnResize::new(ui.appearance, favorite_width)
         .leading(true)
@@ -1802,6 +1903,7 @@ fn saved_pose_grid<'a>(
     studio: &'a Studio,
     layout: &'a Layout,
     matches: Vec<&'a super::desktop::SavedPose>,
+    width: f32,
 ) -> Element<'a, Message> {
     let directories = &studio.saved_directories;
     if matches.is_empty() && directories.is_empty() {
@@ -1810,7 +1912,7 @@ fn saved_pose_grid<'a>(
             .padding(8)
             .into();
     }
-    let columns = ((layout.width - 72.) / 164.).floor().clamp(1., 6.) as usize;
+    let columns = ((width - 20.) / 164.).floor().clamp(1., 6.) as usize;
     let tile_row_height = 146.;
     let grid = VirtualList::new(
         ui.appearance,
@@ -1894,7 +1996,7 @@ fn saved_pose_grid<'a>(
     grid
 }
 
-fn pose_editor(ui: UiContext, studio: &Studio, list_height: f32) -> Element<'_, Message> {
+fn pose_editor(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
     let mut editor_view = column![].spacing(8);
 
     let Some(editor) = &studio.pose_editor else {
@@ -1951,7 +2053,7 @@ fn pose_editor(ui: UiContext, studio: &Studio, list_height: f32) -> Element<'_, 
     })
     .row_height(ROW_HEIGHT)
     .build();
-    editor_view = editor_view.push(container(tree).width(Fill).height(list_height - ROW_HEIGHT));
+    editor_view = editor_view.push(tree);
     if let Some(index) = editor.selected {
         let bone = &editor.bones[index];
         editor_view = editor_view.push(text(format!("{} · Local rotation", bone.name)).size(14));
@@ -2003,7 +2105,7 @@ fn pose_editor(ui: UiContext, studio: &Studio, list_height: f32) -> Element<'_, 
             .spacing(8),
         );
     }
-    editor_view.into()
+    editor_view.height(Fill).into()
 }
 
 fn favorite_button(
@@ -2294,27 +2396,9 @@ fn view_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
         .into()
 }
 
-fn pose_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
+fn pose_panel(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Message> {
+    let compact_labels = width < 410.;
     column![
-        row![
-            check(
-                ui,
-                "Capture pose thumbnail",
-                studio.capture_pose_thumbnail,
-                !studio.busy(),
-                Action::CapturePoseThumbnail
-            ),
-            check(
-                ui,
-                "Enable physics",
-                studio.physics,
-                !studio.busy(),
-                Action::Physics
-            ),
-            check(ui, "Enable wind", studio.wind, !studio.busy(), Action::Wind)
-        ]
-        .spacing(8)
-        .wrap(),
         FormField::new(
             ui.appearance,
             "Pose name",
@@ -2324,22 +2408,46 @@ fn pose_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
         )
         .label_width(74)
         .build(),
-        save_folder_row(
-            ui,
-            &studio.pose_folder,
-            Folder::Pose,
-            Action::PoseFolder,
+        save_folder_row(ui, &studio.pose_folder, Folder::Pose, Action::PoseFolder),
+        iced::widget::space().height(Fill),
+        row![
+            check(
+                ui,
+                if compact_labels {
+                    "Thumbnail"
+                } else {
+                    "Capture pose thumbnail"
+                },
+                studio.capture_pose_thumbnail,
+                !studio.busy(),
+                Action::CapturePoseThumbnail
+            ),
+            check(
+                ui,
+                if compact_labels {
+                    "Physics"
+                } else {
+                    "Enable physics"
+                },
+                studio.physics,
+                !studio.busy(),
+                Action::Physics
+            ),
+            iced::widget::space().width(Fill),
             icon_button(
                 ui,
                 "Save Pose",
                 include_bytes!("icons/save.svg"),
                 Action::SavePose,
                 studio.can_save_pose(),
-                ButtonTone::Important
+                ButtonTone::Important,
             ),
-        ),
+        ]
+        .spacing(6)
+        .align_y(iced::Center),
     ]
     .spacing(7)
+    .height(Fill)
     .into()
 }
 
@@ -2363,9 +2471,7 @@ fn lighting_editor(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Me
     let button =
         |label, change, enabled| action_button(ui, label, Action::EditLighting(change), enabled);
     let count = editor.lights.len();
-    let tab_width = TabSizing::new()
-        .reserved(2. * f32::from(PAGE_GUTTER) + 58.)
-        .width(width, count.max(1));
+    let tab_width = TabSizing::new().reserved(38.).width(width, count.max(1));
     let mut tabs = TabBar::new(ui.motion, move |visual, width| {
         studio_tab(ui, visual, width, None, None)
     });
@@ -2433,7 +2539,9 @@ fn lighting_editor(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Me
         .label_width(116)
         .build(),
         navigation,
-        tabs,
+        container(tabs)
+            .width(Fill)
+            .style(move |theme| tab_track(ui, theme)),
     ]
     .spacing(7);
     if let Some(light) = editor.lights.get(editor.tab) {
@@ -2485,7 +2593,6 @@ fn lighting_editor(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Me
                 FormField::new(ui.appearance, *label, adjustment)
                     .label_width(102)
                     .build()
-                    .into()
             }
         };
         let slider_column = |fields: [usize; 4]| column(fields.map(control)).spacing(5).width(Fill);
@@ -2511,172 +2618,166 @@ fn lighting_editor(ui: UiContext, studio: &Studio, width: f32) -> Element<'_, Me
             .align_y(iced::Center),
         );
     }
-    ScrollArea::new(ui.appearance, controls)
-        .height(Fill)
-        .build()
-        .into()
+    controls.into()
 }
 
-fn screenshot_panel(ui: UiContext, studio: &Studio) -> Element<'_, Message> {
+fn screenshot_panel(ui: UiContext, studio: &Studio, height: f32) -> Element<'_, Message> {
     let enabled = !studio.busy();
-    let blender_available = studio.blender_executable().is_some();
-    let options = row![
-        check(
+    // Leave room for both checkboxes, the output folder and the capture actions.
+    let single_column = height >= SCREENSHOT_SINGLE_COLUMN_HEIGHT;
+    let field = |label: &'static str, dropdown: Element<'static, Message>| {
+        column![text(label).size(13), dropdown]
+            .spacing(4)
+            .width(Fill)
+    };
+    let capture = field(
+        "Capture",
+        choice(
             ui,
-            "Show frame",
-            studio.show_frame,
+            &["Portrait", "Shop Silhouette", "Full Game View"],
+            if studio.shop_portrait {
+                "Shop Silhouette"
+            } else if studio.portrait {
+                "Portrait"
+            } else {
+                "Full Game View"
+            },
             enabled,
-            Action::ShowFrame
+            |value| {
+                if value == "Shop Silhouette" {
+                    Action::ShopPortrait
+                } else {
+                    Action::Portrait(value == "Portrait")
+                }
+            },
         ),
-        check(
+    );
+    let lighting = field("Lighting", lighting_choice(ui, studio, enabled));
+    let upscale = field(
+        "Upscale",
+        choice(
             ui,
-            "Remove background",
-            studio.transparent || studio.shop_portrait,
-            enabled && !studio.shop_portrait,
-            Action::Transparent
+            &["1×", "2×", "4×"],
+            match studio.scale {
+                1 => "1×",
+                4 => "4×",
+                _ => "2×",
+            },
+            enabled,
+            |value| {
+                Action::Scale(match value {
+                    "1×" => 1,
+                    "4×" => 4,
+                    _ => 2,
+                })
+            },
+        ),
+    );
+    let quality = field(
+        "Quality",
+        choice(
+            ui,
+            &["Current settings", "Max settings"],
+            if studio.max_quality {
+                "Max settings"
+            } else {
+                "Current settings"
+            },
+            enabled,
+            |value| Action::MaxQuality(value == "Max settings"),
+        ),
+    );
+    let resolution = field(
+        "Output resolution",
+        Dropdown::new(
+            ui.appearance,
+            studio.size_presets(),
+            Some(if studio.shop_portrait {
+                "512 × 512".into()
+            } else {
+                studio.output_size.clone()
+            }),
+            |value| Message::Action(Action::Size(value)),
         )
-    ]
-    .spacing(8);
-    column![
-        row![
-            column![
-                text("Capture").size(13),
-                choice(
-                    ui,
-                    &["Portrait", "Shop Silhouette", "Full Game View"],
-                    if studio.shop_portrait {
-                        "Shop Silhouette"
-                    } else if studio.portrait {
-                        "Portrait"
-                    } else {
-                        "Full Game View"
-                    },
-                    enabled,
-                    |value| if value == "Shop Silhouette" {
-                        Action::ShopPortrait
-                    } else {
-                        Action::Portrait(value == "Portrait")
-                    }
-                )
-            ]
-            .spacing(4)
-            .width(Fill),
-            column![
-                text("Lighting").size(13),
-                lighting_choice(ui, studio, enabled)
-            ]
-            .spacing(4)
-            .width(Fill),
+        .width(Fill)
+        .enabled(enabled && !studio.shop_portrait)
+        .build(),
+    );
+    let controls = if single_column {
+        column![capture, lighting, upscale, quality, resolution]
+    } else {
+        column![
+            row![capture, lighting].spacing(8),
+            row![upscale, quality].spacing(8),
+            row![resolution, iced::widget::space().width(Fill)].spacing(8),
         ]
-        .spacing(8),
-        row![
-            column![
-                text("Upscale").size(13),
-                choice(
+    };
+    let blender = if studio.blender_executable().is_some() {
+        action_button(
+            ui,
+            if studio.blender_working {
+                "Working…"
+            } else {
+                "Render in Blender"
+            },
+            Action::BlenderPortrait,
+            !studio.blender_working && studio.active && studio.in_shot && enabled,
+        )
+    } else {
+        action_button(
+            ui,
+            "Choose Blender",
+            Action::ChooseBlender,
+            !studio.blender_working && enabled,
+        )
+    };
+
+    controls
+        .push(
+            row![
+                check(
                     ui,
-                    &["1×", "2×", "4×"],
-                    match studio.scale {
-                        1 => "1×",
-                        4 => "4×",
-                        _ => "2×",
-                    },
+                    "Show frame",
+                    studio.show_frame,
                     enabled,
-                    |value| Action::Scale(if value == "4×" {
-                        4
-                    } else if value == "1×" {
-                        1
-                    } else {
-                        2
-                    })
-                )
-            ]
-            .spacing(4)
-            .width(Fill),
-            column![
-                text("Quality").size(13),
-                choice(
+                    Action::ShowFrame
+                ),
+                check(
                     ui,
-                    &["Current settings", "Max settings"],
-                    if studio.max_quality {
-                        "Max settings"
-                    } else {
-                        "Current settings"
-                    },
-                    enabled,
-                    |value| Action::MaxQuality(value == "Max settings")
-                )
+                    "Remove background",
+                    studio.transparent || studio.shop_portrait,
+                    enabled && !studio.shop_portrait,
+                    Action::Transparent
+                ),
             ]
-            .spacing(4)
-            .width(Fill),
-        ]
-        .spacing(8),
-        row![
-            column![
-                text("Output resolution").size(13),
-                Dropdown::new(
-                    ui.appearance,
-                    studio.size_presets(),
-                    Some(if studio.shop_portrait {
-                        "512 × 512".into()
-                    } else {
-                        studio.output_size.clone()
-                    }),
-                    |value| Message::Action(Action::Size(value)),
-                )
-                .width(Fill)
-                .enabled(enabled && !studio.shop_portrait)
-                .build(),
-            ]
-            .spacing(4)
-            .width(Fill),
-            iced::widget::space().width(Fill),
-        ]
-        .spacing(8),
-        options,
-        save_folder_row(
+            .spacing(8),
+        )
+        .push(save_folder_row(
             ui,
             &studio.screenshot_folder,
             Folder::Screenshot,
             Action::ScreenshotFolder,
-            icon_button(
-                ui,
-                "Take Screenshot",
-                include_bytes!("icons/photo_camera.svg"),
-                Action::Screenshot,
-                studio.active && studio.in_shot && enabled,
-                ButtonTone::Important
-            ),
-        ),
-        row![
-            action_button(
-                ui,
-                if studio.blender_working {
-                    "Working…"
-                } else {
-                    "Render in Blender"
-                },
-                Action::BlenderPortrait,
-                blender_available
-                    && !studio.blender_working
-                    && studio.active
-                    && studio.in_shot
-                    && enabled,
-            ),
-            action_button(
-                ui,
-                if blender_available {
-                    "Change Blender"
-                } else {
-                    "Choose Blender"
-                },
-                Action::ChooseBlender,
-                !studio.blender_working && enabled,
-            ),
-        ]
-        .spacing(8),
-    ]
-    .spacing(6)
-    .into()
+        ))
+        .push(
+            container(
+                row![
+                    blender,
+                    icon_button(
+                        ui,
+                        "Take Screenshot",
+                        include_bytes!("icons/photo_camera.svg"),
+                        Action::Screenshot,
+                        studio.active && studio.in_shot && enabled,
+                        ButtonTone::Important
+                    ),
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .align_right(Fill),
+        )
+        .spacing(6)
+        .into()
 }
 
 fn list_text<'a>(value: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
@@ -2776,7 +2877,7 @@ fn animation_header<const N: usize, const M: usize>(
     minimums: [f32; M],
     budget: f32,
     descending: bool,
-    resize: fn(usize, f32) -> LayoutMessage,
+    resize: impl Fn(usize, f32) -> LayoutMessage + Copy + 'static,
     sort: impl Fn(usize) -> LayoutMessage + 'static,
 ) -> Element<'static, Message> {
     let total = widths.iter().sum::<f32>();
@@ -2830,7 +2931,7 @@ fn animation_header<const N: usize, const M: usize>(
 
 fn column_budget(width: f32) -> ([f32; 4], f32) {
     let minimum_total: f32 = COLUMN_MINIMUMS.iter().sum();
-    let reserve = (width - minimum_total).clamp(132., 224.);
+    let reserve = (width - minimum_total).clamp(92., 184.);
     let budget = (width - reserve).max(0.);
     let scale = (budget / minimum_total).min(1.);
     (COLUMN_MINIMUMS.map(|minimum| minimum * scale), budget)
@@ -2843,7 +2944,7 @@ fn fitted_columns(preferred: [f32; 4], width: f32) -> [f32; 4] {
 
 fn gameplay_columns(width: f32) -> ([f32; 3], f32) {
     // Leave room for Description, table padding, and the list rail.
-    let budget = (width - 150.).max(0.);
+    let budget = (width - 110.).max(0.);
     let minimum_total = GAMEPLAY_MINIMUMS.iter().sum::<f32>();
     let scale = (budget / minimum_total).min(1.);
     (GAMEPLAY_MINIMUMS.map(|minimum| minimum * scale), budget)
@@ -2864,6 +2965,181 @@ fn fitted_widths<const N: usize>(preferred: [f32; N], minimums: [f32; N], budget
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn character_track_has_rounded_top_corners_and_panel_border() {
+        let theme = super::super::STUDIO_THEME;
+        let ui = UiContext::new(
+            Appearance::fixed(iced::Font::DEFAULT, palette::from_theme(&theme)),
+            Policy::DISABLED,
+        );
+        let track = character_tab_track(ui, &theme);
+        let outline = ui.appearance.tokens(&theme).panel(false).border;
+        assert_eq!(track.background, tab_track(ui, &theme).background);
+        assert_eq!(track.border.color, outline.color);
+        assert!(track.border.width > 0.);
+        assert!(track.border.radius.top_left > 0.);
+        assert_eq!(track.border.radius.top_left, track.border.radius.top_right);
+    }
+
+    #[test]
+    fn panel_grip_snaps_and_the_new_divider_resizes() {
+        use iced::advanced::{Layout as WidgetLayout, Shell, layout::Limits, widget::Tree};
+        use iced::{Event, Point, Rectangle, mouse};
+
+        let mut layout = Layout::new();
+        let default = workspace::startup_grid();
+        let size = workspace::canvas_size(default, Size::new(740., 0.), true);
+        let regions = |grid: &pane_grid::State<WorkspacePanel>| {
+            grid.layout()
+                .pane_regions(workspace::GAP, workspace::MIN_PANEL_SIZE, size)
+        };
+        let id = |grid: &pane_grid::State<WorkspacePanel>, panel| {
+            *grid.iter().find(|(_, value)| **value == panel).unwrap().0
+        };
+        let browser = id(default, WorkspacePanel::Browser);
+        let view = id(default, WorkspacePanel::View);
+        let character = id(default, WorkspacePanel::Character);
+        let initial = regions(default);
+        let target = initial[&browser];
+        let from = Point::new(20., initial[&view].y + 18.);
+        let to = Point::new(target.width * 0.8, target.center_y());
+
+        let gesture = |layout: &Layout, state: &pane_grid::State<WorkspacePanel>, start, end| {
+            let appearance = Appearance::fixed(
+                iced::Font::DEFAULT,
+                palette::from_theme(&super::super::STUDIO_THEME),
+            );
+            let ui = UiContext::new(appearance, Policy::detect());
+            let pane_regions = regions(state);
+            let mut element: Element<'_, Message> = SplitLayout::new(state, |pane, panel, _| {
+                let width =
+                    pane_regions[&pane].width - workspace::GRIP_WIDTH - 2. * TITLE_SIDE_PADDING;
+                let controls = match panel {
+                    WorkspacePanel::View => panel_heading("View", width),
+                    WorkspacePanel::Character => {
+                        let tab = button("Character tab")
+                            .height(28)
+                            .on_press(Message::Action(Action::SelectCharacterTab(1)));
+                        container(tab).width(width).into()
+                    }
+                    WorkspacePanel::Browser => container(layout.browser_tabs(ui, width))
+                        .width(width)
+                        .into(),
+                    _ => iced::widget::Space::new().width(0).height(0).into(),
+                };
+                let row_height = if *panel == WorkspacePanel::Browser {
+                    BROWSER_TAB_HEIGHT
+                } else {
+                    28.
+                };
+                pane_grid::Content::new(iced::widget::Space::new())
+                    .title_bar(panel_title(ui, controls, row_height))
+            })
+            .spacing(workspace::GAP)
+            .min_size(workspace::MIN_PANEL_SIZE)
+            .on_resize(2, |event| {
+                Message::Layout(LayoutMessage::ResizePanel(event, size))
+            })
+            .build()
+            .on_drag(|event| Message::Layout(LayoutMessage::DragPanel(event, size)))
+            .into();
+            let renderer = iced::Renderer::new(iced::Font::DEFAULT, 13.0.into());
+            let mut tree = Tree::new(&element);
+            let node =
+                element
+                    .as_widget_mut()
+                    .layout(&mut tree, &renderer, &Limits::new(size, size));
+            let mut messages = Vec::new();
+            let mut clipboard = iced::advanced::clipboard::Null;
+            for (event, point) in [
+                (mouse::Event::ButtonPressed(mouse::Button::Left), start),
+                (mouse::Event::CursorMoved { position: end }, end),
+                (mouse::Event::ButtonReleased(mouse::Button::Left), end),
+            ] {
+                element.as_widget_mut().update(
+                    &mut tree,
+                    &Event::Mouse(event),
+                    WidgetLayout::new(&node),
+                    mouse::Cursor::Available(point),
+                    &renderer,
+                    &mut clipboard,
+                    &mut Shell::new(&mut messages),
+                    &Rectangle::with_size(size),
+                );
+            }
+            messages
+        };
+
+        let tab = Point::new(60., initial[&character].y + 18.);
+        let click = gesture(&layout, default, tab, tab);
+        assert!(matches!(
+            click.as_slice(),
+            [Message::Action(Action::SelectCharacterTab(1))]
+        ));
+        let character_grip = Point::new(20., tab.y);
+        let drag = gesture(&layout, default, character_grip, to);
+        assert!(drag.iter().any(|message| matches!(
+            message,
+            Message::Layout(LayoutMessage::DragPanel(pane_grid::DragEvent::Picked { pane }, ..)) if *pane == character
+        )));
+
+        let browser_tab = Point::new(60., target.y + 24.);
+        let click = gesture(&layout, default, browser_tab, browser_tab);
+        assert!(matches!(
+            click.as_slice(),
+            [Message::Layout(LayoutMessage::Page(Page::Animations))]
+        ));
+        let from_browser_grip = gesture(&layout, default, Point::new(20., browser_tab.y), from);
+        assert!(from_browser_grip.iter().any(|message| matches!(
+            message,
+            Message::Layout(LayoutMessage::DragPanel(pane_grid::DragEvent::Picked { pane }, ..)) if *pane == browser
+        )));
+
+        let view_heading = Point::new(60., from.y);
+        assert!(gesture(&layout, default, view_heading, view_heading).is_empty());
+        let drag = gesture(&layout, default, from, to);
+        assert!(
+            drag.iter().any(|message| matches!(
+                message,
+                Message::Layout(LayoutMessage::DragPanel(
+                    pane_grid::DragEvent::Dropped { .. },
+                    ..
+                ))
+            )),
+            "{drag:?} from {from:?} to {to:?}"
+        );
+        for message in drag {
+            if let Message::Layout(message) = message {
+                layout.update(message).unwrap();
+            }
+        }
+        let grid = layout.workspace.as_ref().unwrap();
+        let snapped = regions(grid);
+        assert_eq!(grid.len(), 5);
+        assert_eq!(snapped[&browser].y, snapped[&view].y);
+        assert_eq!(
+            snapped[&browser].x + snapped[&browser].width + workspace::GAP,
+            snapped[&view].x
+        );
+
+        let start = Point::new(
+            snapped[&view].x - workspace::GAP / 2.,
+            snapped[&view].center_y(),
+        );
+        let resize = gesture(&layout, grid, start, Point::new(start.x + 65., start.y));
+        for message in resize {
+            if let Message::Layout(message) = message {
+                layout.update(message).unwrap();
+            }
+        }
+        let resized = regions(layout.workspace.as_ref().unwrap());
+        assert!(resized[&browser].width > snapped[&browser].width);
+        assert_eq!(
+            resized[&browser].width + resized[&view].width + workspace::GAP,
+            target.width
+        );
+    }
 
     #[test]
     fn favorites_persist_and_toggle_independently() {
@@ -2888,7 +3164,7 @@ mod tests {
 
     #[test]
     fn gameplay_descriptions_use_group_context_and_skip_ambiguous_abilities() {
-        let mut layout = Layout::new(620.);
+        let mut layout = Layout::new();
         layout.gameplay_clips = vec![
             "PC0000_Cloud/Neutral00/N_Idle01_1",
             "PC0000_Cloud/Battle00/B_Idle01_1",
@@ -2919,7 +3195,7 @@ mod tests {
 
     #[test]
     fn gameplay_sort_uses_displayed_columns_and_keeps_cutscene_sort() {
-        let mut layout = Layout::new(620.);
+        let mut layout = Layout::new();
         layout.gameplay_clips = vec![
             "PC0000_Cloud/Battle00/B_Idle",
             "PC0000_Cloud/Neutral00/A_Idle",
@@ -2954,13 +3230,10 @@ mod tests {
     }
 
     #[test]
-    fn column_widths_keep_space_for_description_on_a_narrow_window() {
-        let compact = fitted_columns(
-            [76., 119., 126., FAVORITE_WIDTH],
-            super::super::MIN_WINDOW_WIDTH,
-        );
-        assert!(compact.iter().sum::<f32>() <= 228.01);
-        let widths = fitted_columns([100., 300., 270., 160.], 620.);
+    fn column_widths_keep_space_for_description_in_a_narrow_panel() {
+        let compact = fitted_columns([76., 119., 126., FAVORITE_WIDTH], 300.);
+        assert!(compact.iter().sum::<f32>() <= 208.01);
+        let widths = fitted_columns([100., 300., 270., 160.], 580.);
         assert!(widths.iter().sum::<f32>() <= 396.01);
         assert!(
             widths
@@ -3031,7 +3304,10 @@ fn camera_controls_banner(ui: UiContext) -> Element<'static, Message> {
     ]
     .spacing(3);
     container(Panel::new(ui.appearance, guide).padding(8).width(Fill))
-        .padding([0, PAGE_GUTTER])
+        .padding(iced::Padding {
+            top: 0.,
+            ..iced::Padding::from(PAGE_GUTTER)
+        })
         .width(Fill)
         .into()
 }

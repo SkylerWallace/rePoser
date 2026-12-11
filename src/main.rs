@@ -203,6 +203,7 @@ enum Message {
     Update(updates::Message),
     StudioTask(u64, Box<Message>),
     Layout(LayoutMessage),
+    SaveWorkspace,
     Mesh(String),
     Action(Action),
     PoseMenu(pose_menu::Message),

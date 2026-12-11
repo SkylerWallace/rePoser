@@ -59,6 +59,7 @@ preferences! {
     always_on_top: bool = true,
     update_mode: updates::Mode = updates::Mode::default(),
     startup_width: u32 = crate::STUDIO_WIDTH as u32,
+    panel_layout: String = String::new(),
     confirm_delete: bool = true,
     alternating_rows: bool = true,
     animation_column: String = "Chapter".into(),
@@ -70,7 +71,6 @@ preferences! {
     follow: usize = workflow::DEFAULT_TRACKING,
     capture_pose_thumbnail: bool = true,
     physics: bool = true,
-    wind: bool = false,
     portrait: bool = true,
     shop_portrait: bool = false,
     lighting: usize = 0,
@@ -130,6 +130,7 @@ pub(super) enum Change {
     ConfirmDelete(bool),
     AlternatingRows(bool),
     UpdateMode(updates::Mode),
+    ResetLayout,
     Restore,
 }
 
@@ -259,6 +260,10 @@ impl Controls {
                 .width(Fill)
             )
             .role(SurfaceRole::SettingsCard),
+            ui.button("Reset panel layout")
+                .width(Fill)
+                .on_press(Message::Settings(Change::ResetLayout))
+                .build(),
             ui.button("Restore default settings")
                 .content(
                     row![
@@ -348,6 +353,7 @@ mod tests {
             update_mode: updates::Mode::Manual,
             always_on_top: false,
             startup_width: 440,
+            panel_layout: r#"["horizontal",0.25,"character",["horizontal",0.5,"browser",["vertical",0.5,"view",["horizontal",0.5,"pose","screenshot"]]]]"#.into(),
             confirm_delete: false,
             alternating_rows: false,
             animation_column: "Favorite".into(),
@@ -359,7 +365,6 @@ mod tests {
             follow: 1,
             capture_pose_thumbnail: false,
             physics: false,
-            wind: true,
             portrait: false,
             shop_portrait: false,
             lighting: 2,
@@ -376,6 +381,7 @@ mod tests {
         };
         let encoded = prefs.encode().replace('\n', "\r\n");
         assert!(Preferences::decode(&encoded) == prefs);
+        assert!(Preferences::decode(&(encoded + "wind=true\r\n")) == prefs);
     }
 
     #[test]

@@ -165,7 +165,6 @@ pub enum Action {
     HideTitleMenu(bool),
     WorldPlacement(bool),
     Physics(bool),
-    Wind(bool),
     SavedSearch(String),
     SavedFolder(String),
     NavigateSaved(SavedNavigation),
@@ -367,7 +366,6 @@ pub struct Studio {
     camera_keys_held: u16,
     pub world_placement: bool,
     pub physics: bool,
-    pub wind: bool,
     pub saved_folder: PathBuf,
     pub saved_folder_draft: PathBuf,
     pub saved_directories: Vec<PathBuf>,
@@ -462,7 +460,7 @@ impl Studio {
             auto_outfit: installed,
             last_outfit_probe: None,
             last_status: Instant::now(),
-            layout: Layout::new(preferences.startup_width as f32),
+            layout: Layout::new(),
             confirm_delete: preferences.confirm_delete,
             installed,
             character: 2,
@@ -498,7 +496,6 @@ impl Studio {
             camera_keys_held: 0,
             world_placement: false,
             physics: true,
-            wind: false,
             saved_folder: pose_folder.clone(),
             saved_folder_draft: pose_folder.clone(),
             saved_directories: Vec::new(),
@@ -592,7 +589,6 @@ impl Studio {
             Action::WorldPlacement(p.world_placement),
             Action::Tracking(p.follow),
             Action::Physics(p.physics),
-            Action::Wind(p.wind),
             if p.shop_portrait {
                 Action::ShopPortrait
             } else {
@@ -624,6 +620,14 @@ impl Studio {
         self.layout.alternating_rows = p.alternating_rows;
     }
 
+    pub fn saved_workspace(&self) -> String {
+        self.layout.saved_workspace()
+    }
+
+    pub fn reset_workspace(&mut self) {
+        self.layout.reset_workspace();
+    }
+
     pub fn record_preferences(&self, p: &mut crate::settings::Preferences, saved_folder: bool) {
         self.layout.record_preferences(p);
         if saved_folder {
@@ -635,7 +639,6 @@ impl Studio {
         p.follow = self.tracking;
         p.capture_pose_thumbnail = self.capture_pose_thumbnail;
         p.physics = self.physics;
-        p.wind = self.wind;
         p.portrait = self.portrait;
         p.shop_portrait = self.shop_portrait;
         p.lighting = self.lighting;
@@ -1002,8 +1005,16 @@ impl Studio {
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subscriptions = vec![
             window::close_requests().map(Message::CloseWindow),
-            window::resize_events()
-                .map(|(_, size)| Message::Layout(LayoutMessage::Resize(size.width))),
+            iced::event::listen_with(|event, _, _| match event {
+                iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                    iced::mouse::Button::Left,
+                ))
+                | iced::Event::Touch(
+                    iced::touch::Event::FingerLifted { .. } | iced::touch::Event::FingerLost { .. },
+                )
+                | iced::Event::Window(window::Event::Unfocused) => Some(Message::SaveWorkspace),
+                _ => None,
+            }),
         ];
         if self.request.is_some()
             || !self.queue.is_empty()
@@ -1047,7 +1058,10 @@ impl Studio {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Setup(_) | Message::Settings(_) | Message::StudioTask(_, _) => {}
+            Message::Setup(_)
+            | Message::Settings(_)
+            | Message::StudioTask(_, _)
+            | Message::SaveWorkspace => {}
             Message::Layout(message) => {
                 if matches!(
                     message,
@@ -1305,12 +1319,6 @@ impl Studio {
                 self.physics = value;
                 if self.active {
                     self.control("physics", on_off(value));
-                }
-            }
-            Action::Wind(value) => {
-                self.wind = value;
-                if self.active {
-                    self.control("wind", on_off(value));
                 }
             }
             Action::SavedSearch(value) => {
@@ -2941,7 +2949,7 @@ impl Studio {
                 self.control("tracking", TRACKING_KEYS[self.tracking]);
                 self.sync_lighting();
                 self.control("physics", on_off(self.physics));
-                self.control("wind", on_off(self.wind));
+                self.control("wind", "off");
                 self.sync_outfit_options();
                 if command.action == "outfit" && std::mem::take(&mut self.restore_character_group) {
                     self.queue_background_characters();
