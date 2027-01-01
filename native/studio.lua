@@ -5240,18 +5240,35 @@ if commandPath then
             local pawn = session.controller.Pawn
             if not valid(pawn.K2_GetActorLocation) then return end
             local anchor = pawn:K2_GetActorLocation()
-            session.party = {}
+            session.party, session.away, session.weapons = {}, {}, {}
             local function remember(actor)
                 if not valid(actor) or actor:GetWorld() ~= session.world or not valid(actor.CharacterMovement) then return end
                 local at = actor:K2_GetActorLocation()
-                if (at.X-anchor.X)^2 + (at.Y-anchor.Y)^2 + (at.Z-anchor.Z)^2 > 5000^2 then return end
-                session.party[actor:GetAddress()] = {actor=actor, at=at, rotation=actor:K2_GetActorRotation(), hidden=actor.bHidden}
+                -- Members waiting elsewhere in town can still be cast and moved.
+                local far = (at.X-anchor.X)^2 + (at.Y-anchor.Y)^2 + (at.Z-anchor.Z)^2 > 5000^2
+                local list = far and session.away or session.party
+                list[actor:GetAddress()] = {actor=actor, at=at, rotation=actor:K2_GetActorRotation(), hidden=actor.bHidden}
             end
             remember(pawn)
+            local weapons = {}
             for _, mesh in ipairs(FindObjects("SkeletalMeshComponent") or {}) do
-                if valid(mesh) and valid(mesh.SkeletalMesh)
-                    and mesh.SkeletalMesh:GetFullName():find("/Game/Character/Player/",1,true) then
-                    remember(mesh:GetOwner())
+                if valid(mesh) and valid(mesh.SkeletalMesh) then
+                    local asset = mesh.SkeletalMesh:GetFullName()
+                    if asset:find("/Game/Character/Player/",1,true) then remember(mesh:GetOwner())
+                    elseif asset:find("/Game/Character/Weapon/",1,true) then table.insert(weapons, mesh:GetOwner()) end
+                end
+            end
+            for _, actor in ipairs(weapons) do
+                -- Class templates use the same meshes but belong to no world.
+                local live = valid(actor) and actor:GetWorld() == session.world
+                local holder = live and actor:GetAttachParentActor() or nil
+                local key = valid(holder) and holder:GetAddress()
+                if key and (session.party[key] or session.away[key]) then
+                    local root = actor:K2_GetRootComponent()
+                    if valid(root) and valid(root:GetAttachParent()) then
+                        table.insert(session.weapons, {actor=actor, root=root, parent=root:GetAttachParent(),
+                            socket=root:GetAttachSocketName():ToString(), hidden=actor.bHidden})
+                    end
                 end
             end
             session.pawn = pawn
@@ -5269,6 +5286,34 @@ if commandPath then
                         local moved = actor:K2_SetActorLocationAndRotation(at, saved.rotation, false, nil, true)
                         print(prefix .. string.format("Return from %.0f %.0f %.0f (%s)\n", now.X,now.Y,now.Z,tostring(moved)))
                     end
+                end
+            end
+        end
+
+        -- A battle handoff drops every field weapon, and Rebirth only hands them
+        -- back to the members it returns itself. Run this once the field is solid.
+        function cinema.restoreCompanions(session)
+            if not session.started or not session.away then return end
+            for _, saved in pairs(session.away) do
+                local actor, at = saved.actor, saved.at
+                if valid(actor) and actor:GetWorld() == session.world and actor ~= session.controller.Pawn then
+                    local now = actor:K2_GetActorLocation()
+                    if (now.X-at.X)^2 + (now.Y-at.Y)^2 + (now.Z-at.Z)^2 > 100^2 then
+                        if valid(actor.CharacterMovement) then actor.CharacterMovement:StopMovementImmediately() end
+                        actor:K2_SetActorLocationAndRotation(at, saved.rotation, false, nil, true)
+                        now = actor:K2_GetActorLocation()
+                        print(prefix .. string.format("Returned %s to %.0f %.0f %.0f\n",
+                            actor:GetFullName():match("[^%.:/]+$") or "member", now.X, now.Y, now.Z))
+                    end
+                    if actor.bHidden ~= saved.hidden then actor:SetActorHiddenInGame(saved.hidden) end
+                end
+            end
+            for _, saved in ipairs(session.weapons) do
+                if valid(saved.actor) and valid(saved.root) and valid(saved.parent)
+                    and saved.actor:GetWorld() == session.world and not valid(saved.root:GetAttachParent()) then
+                    saved.actor:K2_AttachToComponent(saved.parent, FName(saved.socket), 2, 2, 0, false)
+                    if saved.actor.bHidden ~= saved.hidden then saved.actor:SetActorHiddenInGame(saved.hidden) end
+                    print(prefix .. "Returned " .. (saved.actor:GetFullName():match("[^%.:/]+$") or "weapon") .. "\n")
                 end
             end
         end
@@ -5330,6 +5375,7 @@ if commandPath then
 
         local function restoreLayout(session)
             if not session.host then
+                cinema.restoreCompanions(session)
                 cinema.music.clear(session)
                 resetFieldCamera(session)
                 print(prefix .. "Released " .. session.target .. "\n")
@@ -5370,6 +5416,7 @@ if commandPath then
                             and actor.bHidden~=saved.hidden then actor:SetActorHiddenInGame(saved.hidden) end
                     end
                 end
+                cinema.restoreCompanions(session)
                 cinema.music.clear(session)
                 resetFieldCamera(session)
                 print(prefix .. "Released " .. session.target .. "\n")

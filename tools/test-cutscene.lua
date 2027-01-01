@@ -1166,6 +1166,68 @@ do
     waiting()
     request("cutscene "..id.." start")
     request("end_studio")
+    -- A battle handoff drops the party's weapons and can carry off a member who
+    -- was waiting elsewhere in town. Both must be back in place afterward.
+    do
+        local find=FindObjects
+        local spot,at={X=9000,Y=0,Z=50},nil
+        at=spot
+        local friend=object({GetWorld=getWorld,GetAddress=function() return 501 end,bHidden=false,
+            CharacterMovement=object({StopMovementImmediately=function() end}),
+            GetFullName=function() return "Barret_C Town.Barret_C_1" end,
+            K2_GetActorLocation=function() return at end,
+            K2_GetActorRotation=function() return {Pitch=0,Yaw=0,Roll=0} end,
+            K2_SetActorLocationAndRotation=function(_,to) at=to; return true end,
+            SetActorHiddenInGame=function(self,v) self.bHidden=v end})
+        local function mesh(path,owner)
+            return object({SkeletalMesh=object({GetFullName=function() return "SkeletalMesh "..path end}),GetOwner=function() return owner end})
+        end
+        local attached={}
+        local function weapon(holder,body,socket)
+            local root={on=body,socket=socket}
+            object(root)
+            root.GetAttachParent=function() return root.on end
+            root.GetAttachSocketName=function() return {ToString=function() return root.socket end} end
+            local item=object({GetWorld=getWorld,bHidden=false,GetFullName=function() return "Weapon_C Town."..socket end,
+                GetAttachParentActor=function() return root.on and holder end,K2_GetRootComponent=function() return root end,
+                SetActorHiddenInGame=function(self,v) self.bHidden=v end,
+                K2_AttachToComponent=function(_,to,name) root.on,root.socket=to,tostring(name); attached[socket]=(attached[socket] or 0)+1 end})
+            return item,root
+        end
+        local cloudBody,friendBody=object({}),object({})
+        local sword,swordRoot=weapon(pawn,cloudBody,"Back")
+        local gun,gunRoot=weapon(friend,friendBody,"Arm")
+        local stray,strayRoot=weapon(object({GetAddress=function() return 777 end}),object({}),"Guard")
+        local template=object({GetWorld=function() return nil end})
+        function FindObjects(name)
+            if name=="SkeletalMeshComponent" then
+                -- A weapon can be listed before its holder. Class templates are listed too.
+                return {mesh("/Game/Character/Weapon/Sword",template),
+                    mesh("/Game/Character/Weapon/Sword",sword),mesh("/Game/Character/Weapon/Gun",gun),
+                    mesh("/Game/Character/Weapon/Rifle",stray),mesh("/Game/Character/Player/Barret",friend)}
+            end
+            return find(name)
+        end
+        local function start()
+            request("cutscene "..id.." start")
+            for i=1,10 do if request("status"):find("playing") then break end end
+        end
+        start()
+        at={X=-70000,Y=100000,Z=-12000}; friend.bHidden=true
+        swordRoot.on,gunRoot.on,strayRoot.on=nil,nil,nil
+        sword.bHidden=true
+        request("end_studio")
+        assert(at==spot and not friend.bHidden,"A member waiting in town must return")
+        assert(swordRoot.on==cloudBody and not sword.bHidden,"The sword must return to its holder")
+        assert(gunRoot.on==friendBody and attached.Back==1 and attached.Arm==1)
+        assert(not strayRoot.on,"Leave weapons outside the party alone")
+        -- Leave a weapon the game returned itself, and a member who only shifted.
+        start()
+        local hand=object({}); swordRoot.on=hand; at={X=9040,Y=0,Z=50}
+        request("end_studio")
+        assert(swordRoot.on==hand and attached.Back==1 and at.X==9040)
+        FindObjects=find
+    end
     FindObjects,FindObject,CinematicRequest=oldFind,oldObject,oldRequest
 end
 print("Full cutscene bridge checks passed")
