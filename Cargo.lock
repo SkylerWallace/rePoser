@@ -2805,7 +2805,7 @@ dependencies = [
 
 [[package]]
 name = "reposer"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "find-msvc-tools",
