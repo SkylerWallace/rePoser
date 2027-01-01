@@ -539,6 +539,19 @@ int arrayIndex(lua_State* lua) {
 
 int nameString(lua_State* lua) { pushString(lua, unreal::name(*check<Name>(lua, 1, nameTag))); return 1; }
 int nameFromString(lua_State* lua) { push(lua, makeName(widen(getString(lua, 1))), nameTag); return 1; }
+int cinematicRequest(lua_State* lua) {
+    const auto id = *check<Name>(lua, 1, nameTag);
+    const auto region = lua_isnoneornil(lua, 4) ? Name{} : *check<Name>(lua, 4, nameTag);
+    const int ticket = static_cast<int>(luaL_optinteger(lua, 5, -1));
+    Name original{};
+    const auto location = lua_isnoneornil(lua, 6) ? Name{} : *check<Name>(lua, 6, nameTag);
+    lua_pushinteger(lua, cinematic(id, getString(lua, 2), object(lua, 3), region, ticket, original, location));
+    if (original.index) {
+        push(lua, original, nameTag);
+        return 2;
+    }
+    return 1;
+}
 int prepareCombinedPose(lua_State* lua) {
     const auto body = reference(object(lua, 1));
     const auto face = reference(object(lua, 2));
@@ -576,6 +589,12 @@ int destroyCombinedPose(lua_State* lua) {
 
 int findObject(lua_State* lua) { pushObject(lua, find(std::string(getString(lua, 1)))); return 1; }
 int player(lua_State* lua) { pushObject(lua, playerController()); return 1; }
+
+int findClass(lua_State* lua) {
+    const auto name = std::string(getString(lua, 1));
+    pushObject(lua, reinterpret_cast<Address>(rebirth_addr::live_find_class(name.c_str())));
+    return 1;
+}
 
 int findObjects(lua_State* lua) {
     const auto name = std::string(getString(lua, 1));
@@ -620,9 +639,11 @@ void registerReflection(lua_State* lua) {
     metatable(lua, propertyTag, propertyMethods, true);
     metatable(lua, combinedPoseTag, combinedPoseMethods);
     lua_register(lua, "FName", guarded<nameFromString>);
+    lua_register(lua, "CinematicRequest", guarded<cinematicRequest>);
     lua_register(lua, "PrepareCombinedPose", guarded<prepareCombinedPose>);
     lua_register(lua, "ApplyCombinedPose", guarded<applyCombinedPose>);
     lua_register(lua, "FindObject", guarded<findObject>);
+    lua_register(lua, "FindClass", guarded<findClass>);
     lua_register(lua, "FindObjects", guarded<findObjects>);
     lua_register(lua, "GetPlayerController", guarded<player>);
 }

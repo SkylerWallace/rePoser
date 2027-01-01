@@ -44,6 +44,12 @@ use windows_sys::Win32::{
 const DLL_NAME: &str = "rePoserBridge.dll";
 const RUNTIME: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/rePoserBridge.dll"));
 const SCRIPT: &[u8] = include_bytes!("../native/studio.lua");
+const CUTSCENE_LEVELS: &[u8] = include_bytes!("../data/cutscene-levels.tsv");
+const CUTSCENE_DEPENDENCIES: &[u8] = include_bytes!("../data/cutscene-dependencies.tsv");
+const CUTSCENE_ATTACHMENTS: &[u8] = include_bytes!("../data/cutscene-attachments.tsv");
+const CUTSCENE_FADES: &[u8] = include_bytes!("../data/cutscene-fades.tsv");
+const CUTSCENE_MUSIC: &[u8] = include_bytes!("../data/cutscene-music.tsv");
+const CUTSCENE_JUMPS: &[u8] = include_bytes!("../data/cutscene-jumps.tsv");
 
 struct Handle(HANDLE);
 
@@ -275,6 +281,18 @@ fn stage_runtime(runtime: &Path) -> io::Result<()> {
     fs::create_dir_all(runtime)?;
     write_atomic(&runtime.join(DLL_NAME), RUNTIME)?;
     write_atomic(&runtime.join("studio.lua"), SCRIPT)?;
+    write_atomic(&runtime.join("cutscene-levels.tsv"), CUTSCENE_LEVELS)?;
+    write_atomic(
+        &runtime.join("cutscene-dependencies.tsv"),
+        CUTSCENE_DEPENDENCIES,
+    )?;
+    write_atomic(
+        &runtime.join("cutscene-attachments.tsv"),
+        CUTSCENE_ATTACHMENTS,
+    )?;
+    write_atomic(&runtime.join("cutscene-fades.tsv"), CUTSCENE_FADES)?;
+    write_atomic(&runtime.join("cutscene-music.tsv"), CUTSCENE_MUSIC)?;
+    write_atomic(&runtime.join("cutscene-jumps.tsv"), CUTSCENE_JUMPS)?;
     write_launcher(runtime)
 }
 
@@ -438,6 +456,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_catalog_scene_has_one_valid_staging_plan() {
+        use std::collections::BTreeSet;
+        let mut groups = BTreeSet::new();
+        let mut events = BTreeSet::new();
+        let mut maps = BTreeSet::new();
+        for row in std::str::from_utf8(CUTSCENE_LEVELS)
+            .unwrap()
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            if let Some(group) = fields[0].strip_prefix('@') {
+                assert_eq!(fields.len(), 2);
+                assert!(groups.insert(group));
+                assert!(!fields[1].is_empty());
+                maps.extend(fields[1].split(','));
+            } else if fields[0].starts_with('/') {
+                assert_eq!(fields.len(), 2);
+                assert!(fields[0].starts_with("/Game/Level/Game/Field/"), "{row}");
+                assert!(fields[1].split(',').all(|map| maps.contains(map)), "{row}");
+            } else {
+                assert_eq!(fields.len(), 5);
+                assert!(events.insert(fields[0]));
+                assert!(groups.contains(fields[3]), "{row}");
+                assert!(fields.iter().all(|field| !field.is_empty()));
+                maps.extend(fields[4].split(','));
+            }
+        }
+        let catalog = include_str!("../data/scene-details.tsv")
+            .lines()
+            .skip(1)
+            .map(|line| line.split_once('\t').unwrap().0)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(events, catalog);
+        let mut dependencies = BTreeSet::new();
+        for row in std::str::from_utf8(CUTSCENE_DEPENDENCIES)
+            .unwrap()
+            .lines()
+            .skip(1)
+        {
+            let fields: Vec<_> = row.split('\t').collect();
+            assert_eq!(fields.len(), 3);
+            assert!(
+                events.contains(fields[0]) && dependencies.insert(fields[0]),
+                "{row}"
+            );
+            match fields[1] {
+                "supplement" => assert_eq!(fields[2], "-"),
+                "interior" | "ambient" | "arena" | "overlay" => {
+                    assert!(
+                        fields[2]
+                            .split(',')
+                            .all(|path| path.starts_with("/Game/Level/Game/Field/"))
+                    );
+                    if fields[1] != "overlay" {
+                        assert!(fields[2].contains("_Terrain") && fields[2].contains("_Light"));
+                    }
+                }
+                _ => panic!("Unknown dependency mode in {row}"),
+            }
+        }
+    }
+
+    #[test]
     fn attach_recovers_a_queued_probe_and_preserves_other_commands() {
         let temp = tempfile::tempdir().unwrap();
         let bridge = Bridge::new(temp.path().to_owned());
@@ -464,6 +546,30 @@ mod tests {
         stage_runtime(&runtime).unwrap();
         assert!(fs::read(runtime.join(DLL_NAME)).unwrap().starts_with(b"MZ"));
         assert_eq!(fs::read(runtime.join("studio.lua")).unwrap(), SCRIPT);
+        assert_eq!(
+            fs::read(runtime.join("cutscene-levels.tsv")).unwrap(),
+            CUTSCENE_LEVELS
+        );
+        assert_eq!(
+            fs::read(runtime.join("cutscene-dependencies.tsv")).unwrap(),
+            CUTSCENE_DEPENDENCIES
+        );
+        assert_eq!(
+            fs::read(runtime.join("cutscene-attachments.tsv")).unwrap(),
+            CUTSCENE_ATTACHMENTS
+        );
+        assert_eq!(
+            fs::read(runtime.join("cutscene-music.tsv")).unwrap(),
+            CUTSCENE_MUSIC
+        );
+        assert_eq!(
+            fs::read(runtime.join("cutscene-fades.tsv")).unwrap(),
+            CUTSCENE_FADES
+        );
+        assert_eq!(
+            fs::read(runtime.join("cutscene-jumps.tsv")).unwrap(),
+            CUTSCENE_JUMPS
+        );
         assert!(Bridge::new(runtime).installed());
     }
 }

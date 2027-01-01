@@ -16,6 +16,7 @@
 #include <iterator>
 #include <map>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace reposer {
@@ -294,12 +295,14 @@ void startStudio() {
         throw std::runtime_error(detail);
     }
     studio = state;
-    const auto keyboard = SetWindowsHookExW(WH_KEYBOARD, queueHotkey, runtimeModule, unreal::gameThread());
+    const auto keyboard = SetWindowsHookExW(WH_KEYBOARD, queueHotkey, nullptr, GetCurrentThreadId());
     if (!keyboard || !SetTimer(gameWindow, reinterpret_cast<UINT_PTR>(&studio), 10, windowTimer)) {
+        const auto code = GetLastError();
         if (keyboard) UnhookWindowsHookEx(keyboard);
         studio = nullptr;
         lua_close(state);
-        throw std::runtime_error("Could not schedule Studio work and hotkeys on the Rebirth game thread");
+        const auto task = keyboard ? "Studio timer" : "Studio hotkey";
+        throw std::runtime_error(std::string("Could not register the ") + task + " (Win32 " + std::to_string(code) + ")");
     }
     if (installConsoleHandler(dispatchConsole)) log("Studio commands are available through the Rebirth console");
     else log("Studio console commands are available through the local command file");
@@ -328,10 +331,14 @@ BOOL CALLBACK findGameWindow(HWND window, LPARAM) {
     const auto mailbox = runtimeFolder / "portrait-command.txt";
     const auto directory = FindFirstChangeNotificationW(runtimeFolder.c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
     if (directory == INVALID_HANDLE_VALUE) throw std::runtime_error("Could not monitor the Studio command directory");
-    do {
+    for (;;) {
         if (GetFileAttributesW(mailbox.c_str()) != INVALID_FILE_ATTRIBUTES) commandPending.store(true);
-        if (WaitForSingleObject(directory, INFINITE) != WAIT_OBJECT_0) break;
-    } while (FindNextChangeNotification(directory));
+        // A rename can notify the watcher before the new file is readable.
+        // Retry outstanding commands even if no more directory changes arrive.
+        const auto result = WaitForSingleObject(directory, 500);
+        if (result == WAIT_TIMEOUT) continue;
+        if (result != WAIT_OBJECT_0 || !FindNextChangeNotification(directory)) break;
+    }
     FindCloseChangeNotification(directory);
     throw std::runtime_error("The Studio command directory watcher stopped");
 }
@@ -350,8 +357,17 @@ DWORD WINAPI initialize(void*) {
         if (!thread) throw std::runtime_error("Rebirth has not initialized its game thread");
         EnumThreadWindows(thread, findGameWindow, 0);
         if (!gameWindow) throw std::runtime_error("The verified Rebirth game thread has no visible window");
-        startupHook = SetWindowsHookExW(WH_CALLWNDPROC, startup, runtimeModule, thread);
-        if (!startupHook) throw std::runtime_error("Could not install the Studio startup callback");
+        DWORD owner = 0;
+        if (GetWindowThreadProcessId(gameWindow, &owner) != thread || owner != GetCurrentProcessId()) {
+            throw std::runtime_error("The Rebirth window no longer belongs to this game's UI thread");
+        }
+        // Both callbacks already live in this process. Keep them thread-local
+        // without registering a new per-session module path with Windows.
+        startupHook = SetWindowsHookExW(WH_CALLWNDPROC, startup, nullptr, thread);
+        if (!startupHook) {
+            const auto code = GetLastError();
+            throw std::runtime_error("Could not install the Studio startup callback (Win32 " + std::to_string(code) + ")");
+        }
         const auto deadline = Clock::now() + std::chrono::seconds(12);
         do {
             DWORD_PTR result{};

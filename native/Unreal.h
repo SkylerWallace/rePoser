@@ -60,6 +60,7 @@ void write(Address address, const T& value) {
 void resolve();
 std::uint32_t gameThread();
 bool canInvoke();
+int cinematic(Name scene, std::string_view action, Address table, Name region, int ticket, Name& original, Name location);
 bool valid(Address object);
 std::string name(Name value);
 std::string shortName(Address object);

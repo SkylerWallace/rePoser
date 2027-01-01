@@ -1,0 +1,720 @@
+# Scene	Characters
+EV_COMON_0010	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_0020	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_0030	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_0050	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_0070	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_1010	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_1020	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_1030	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_1040	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_1050	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_1060	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COMON_1070	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gilgamesh
+EV_COMON_1071	Gilgamesh
+EV_COMON_2000	Cloud, Chadley
+EV_COMON_2002	Cloud
+EV_COMON_2004	Cloud, Chadley
+EV_COMON_2010	Cloud, Chadley
+EV_COMON_2110	Cloud
+EV_COMON_3000	Cloud
+EV_COMON_3010	Cloud
+EV_COMON_9998	Cloud
+EV_CORLE_0100	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Andrea Rhodea, Madam M
+EV_CORLE_0200	Cloud, Barret, Tifa, Aerith, Red XIII, Johnny
+EV_CORLE_0300	Cloud, Barret, Tifa, Aerith, Red XIII, Johnny
+EV_CORLE_0350	Cloud
+EV_CORLE_0400	Cloud, Barret
+EV_CORLE_0410	Aerith, Red XIII
+EV_CORLE_0500	Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_0510	Cloud, Barret, Tifa, Aerith, Red XIII, Hojo, Johnny
+EV_CORLE_0600	Cloud, Barret, Tifa, Aerith, Red XIII, Hojo, Johnny
+EV_CORLE_0650	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_CORLE_0700	Cloud, Aerith
+EV_CORLE_0800	Cloud, Barret, Tifa, Aerith, Red XIII, Johnny
+EV_CORLE_0900	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_0901	Yuffie
+EV_CORLE_0902	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_0910	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5000	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5120	Darkstar, Heidegger, Hojo, Palmer, Reeve, Rufus, Scarlet
+EV_CORLE_5122	Darkstar, Heidegger, Hojo, Palmer, Reeve, Rufus, Scarlet
+EV_CORLE_5130	Cloud, Aerith, Red XIII
+EV_CORLE_5190	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5192	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5194	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5196	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5230	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5240	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5250	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5440	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5510	Barret, Tifa, Yuffie
+EV_CORLE_5530	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5550	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5600	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Sephiroth
+EV_CORLE_5650	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5670	Barret, Dyne, Scarlet
+EV_CORLE_5680	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_5690	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_CORLE_6000	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_CORLE_6010	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Don Corneo, Kotch, Burke
+EV_CORLE_8010	Cloud, Barret, Tifa, Aerith, Red XIII, Hojo
+EV_CORLE_8011	Cloud, Barret, Tifa, Aerith, Red XIII, Hojo
+EV_CORLE_8020	Cloud, Yuffie, Hojo
+EV_CORLE_8030	Cloud, Yuffie, Hojo, Johnny
+EV_CORLE_8090	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Hojo, Johnny
+EV_CORLE_8510	Cloud, Aerith, Red XIII, Elena, Rude
+EV_CORLE_8520	Cloud, Aerith, Red XIII
+EV_CORLE_8590	Cloud, Aerith, Red XIII
+EV_CORLE_8610	Barret, Tifa, Yuffie
+EV_CORLE_8620	Barret, Tifa, Yuffie
+EV_CORLE_8690	Barret, Tifa, Yuffie
+EV_COSME_0010	Cid
+EV_COSME_0050	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Cid
+EV_COSME_0080	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COSME_0090	Cloud, Barret, Tifa, Aerith, Yuffie, Cait Sith
+EV_COSME_0100	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Bugenhagen
+EV_COSME_0170	Cloud, Tifa, Aerith, Red XIII, Bugenhagen
+EV_COSME_0210	Cloud, Tifa, Aerith, Bugenhagen
+EV_COSME_0230	Cloud, Tifa, Aerith, Bugenhagen
+EV_COSME_0310	Cloud, Tifa, Aerith
+EV_COSME_0330	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COSME_0450	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COSME_0600	Barret, Red XIII, Bugenhagen
+EV_COSME_0660	Barret, Red XIII, Bugenhagen
+EV_COSME_0680	Barret, Red XIII, Bugenhagen
+EV_COSME_0840	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Sephiroth, Bugenhagen, Gi Nattak
+EV_COSME_0870	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gi Nattak
+EV_COSME_1010	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gi Nattak
+EV_COSME_1180	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gi Nattak
+EV_COSME_1190	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gi Nattak
+EV_COSME_1200	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gi Nattak
+EV_COSME_1240	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Sephiroth, Gi Nattak
+EV_COSME_1241	Cloud, Sephiroth
+EV_COSME_1242	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gi Nattak
+EV_COSME_1260	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gi Nattak
+EV_COSME_1270	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COSME_1300	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Bugenhagen
+EV_COSME_1320	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COSME_5060	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Billy
+EV_COSME_5100	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COSME_5110	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COSME_5120	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_COSME_8010	Barret, Red XIII, Bugenhagen, Gi Nattak
+EV_COSME_8020	Barret, Red XIII, Gi Nattak
+EV_COSME_8090	Barret, Red XIII, Bugenhagen, Gi Nattak
+EV_FOREE_0020	Elena, Reno, Rude, Tseng
+EV_FOREE_0030	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Vincent, Cid
+EV_FOREE_0070	Hojo, Roche, Rufus
+EV_FOREE_0075	Elena, Reno, Rude, Tseng
+EV_FOREE_0090	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Vincent, Cid
+EV_FOREE_0500	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Vincent, Cid
+EV_FOREE_0530	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_0600	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Vincent, Cid
+EV_FOREE_0630	Vincent, Cid, Hojo, Rufus
+EV_FOREE_1000	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Roche
+EV_FOREE_1020	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_1030	Elena, Reno, Rude, Tseng
+EV_FOREE_1080	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_2000	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Reno, Rude
+EV_FOREE_2160	Cloud, Barret, Tifa
+EV_FOREE_2170	Cloud, Barret, Tifa, Reno, Rude
+EV_FOREE_2200	Aerith, Red XIII, Yuffie
+EV_FOREE_2220	Aerith, Red XIII, Yuffie
+EV_FOREE_2260	Aerith, Red XIII, Yuffie
+EV_FOREE_2300	Cloud, Barret, Tifa
+EV_FOREE_2320	Cloud, Barret, Tifa, Reno, Rude
+EV_FOREE_2330	Cloud, Barret, Tifa
+EV_FOREE_2360	Cloud, Barret, Tifa
+EV_FOREE_2365	Cloud, Barret, Tifa
+EV_FOREE_2370	Cloud, Barret, Tifa
+EV_FOREE_2400	Aerith, Red XIII, Yuffie
+EV_FOREE_2410	Aerith, Red XIII, Yuffie
+EV_FOREE_2420	Aerith, Red XIII, Yuffie
+EV_FOREE_2480	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Reno, Rude
+EV_FOREE_3000	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Sephiroth, Tseng
+EV_FOREE_3010	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Tseng
+EV_FOREE_3020	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_3040	Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_3130	Red XIII, Hojo
+EV_FOREE_3150	Red XIII, Hojo
+EV_FOREE_3200	Tifa
+EV_FOREE_3210	Cloud, Tifa
+EV_FOREE_3230	Cloud, Tifa, Brian Lockhart
+EV_FOREE_3250	Tifa
+EV_FOREE_3260	Tifa, Brian Lockhart
+EV_FOREE_3300	Yuffie
+EV_FOREE_3310	Yuffie
+EV_FOREE_3340	Yuffie, Nero, Sonon
+EV_FOREE_3400	Barret
+EV_FOREE_3410	Barret, Myrna
+EV_FOREE_3420	Barret
+EV_FOREE_3440	Barret, Myrna
+EV_FOREE_3500	Aerith
+EV_FOREE_3510	Aerith, Ifalna
+EV_FOREE_3530	Aerith, Ifalna
+EV_FOREE_3550	Aerith, Elmyra
+EV_FOREE_3570	Aerith, Elmyra, Ifalna
+EV_FOREE_3571	Aerith
+EV_FOREE_3600	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_3610	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_3710	Cloud, Barret, Sephiroth
+EV_FOREE_3740	Cloud, Biggs
+EV_FOREE_3750	Cloud, Tifa, Sephiroth, Jessie
+EV_FOREE_3770	Cloud, Sephiroth
+EV_FOREE_3800	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_4000	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_4510	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_4520	Cait Sith, Cid
+EV_FOREE_4530	Cait Sith, Elena, Reno, Rude, Tseng
+EV_FOREE_4540	Cait Sith, Vincent
+EV_FOREE_4550	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent
+EV_FOREE_5010	Cait Sith
+EV_FOREE_5030	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Vincent
+EV_FOREE_5040	Cait Sith
+EV_FOREE_5510	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Sephiroth, Vincent, Cid
+EV_FOREE_5520	Hojo, Roche, Rufus
+EV_FOREE_5530	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Sephiroth, Vincent, Cid
+EV_FOREE_5540	Cloud, Tifa, Aerith, Sephiroth
+EV_FOREE_5570	Cloud, Aerith, Sephiroth
+EV_FOREE_5572	Cloud, Aerith, Sephiroth
+EV_FOREE_7010	Cloud, Sephiroth
+EV_FOREE_7030	Cloud, Sephiroth
+EV_FOREE_7032	Cloud, Sephiroth
+EV_FOREE_7050	Cloud, Sephiroth
+EV_FOREE_7070	Cloud, Sephiroth
+EV_FOREE_7100	Cloud, Sephiroth
+EV_FOREE_7110	Cloud
+EV_FOREE_7120	Cloud, Sephiroth
+EV_FOREE_7130	Cloud, Aerith
+EV_FOREE_7180	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_FOREE_7181	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_FOREE_7190	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith
+EV_FOREE_7220	Vincent
+EV_FOREE_7230	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith
+EV_FOREE_7235	Cloud, Red XIII, Yuffie, Cait Sith
+EV_FOREE_7250	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith
+EV_FOREE_7258	Cloud
+EV_FOREE_7260	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith, Vincent
+EV_FOREE_7495	Aerith
+EV_FOREE_7500	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_FOREE_7510	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_FOREE_7512	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_FOREE_7520	Rufus
+EV_FOREE_7522	Sephiroth, Rufus
+EV_FOREE_7610	Zack
+EV_FOREE_7700	Cloud, Gilgamesh
+EV_FOREE_7710	Cloud, Gilgamesh
+EV_FOREE_7720	Cloud, Gilgamesh
+EV_FOREE_7730	Cloud, Gilgamesh
+EV_FOREE_7740	Cloud, Gilgamesh
+EV_FOREE_7750	Cloud, Chadley, Gilgamesh
+EV_FOREE_7760	Cloud, Gilgamesh
+EV_FOREE_7770	Cloud
+EV_FOREE_7780	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gilgamesh
+EV_FOREE_7790	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gilgamesh
+EV_FOREE_7791	Gilgamesh
+EV_FOREE_7792	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gilgamesh
+EV_FOREE_7800	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Gilgamesh
+EV_FOREE_7810	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Chadley, Gilgamesh
+EV_FOREE_8010	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_8020	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_8090	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_8110	Cloud, Barret, Tifa, Reno, Rude
+EV_FOREE_8120	Cloud, Barret, Tifa, Aerith, Reno, Rude
+EV_FOREE_8190	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Reno, Rude
+EV_FOREE_8210	Aerith, Red XIII, Yuffie, Elena, Tseng
+EV_FOREE_8220	Aerith, Red XIII, Yuffie, Elena, Tseng
+EV_FOREE_8290	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Vincent, Elena, Reno, Rude, Tseng
+EV_FOREE_8310	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_8312	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Sephiroth
+EV_FOREE_8320	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_8390	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_FOREE_8505	Cloud, Aerith
+EV_FOREE_8507	Aerith
+EV_FOREE_8510	Cloud, Aerith, Sephiroth
+EV_FOREE_8511	Barret, Tifa, Red XIII, Yuffie, Cait Sith, Vincent
+EV_FOREE_8512	Cloud, Aerith, Sephiroth
+EV_FOREE_8514	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Sephiroth, Jenova
+EV_FOREE_8520	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith, Jenova
+EV_FOREE_8530	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith, Jenova
+EV_FOREE_8540	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith, Jenova
+EV_FOREE_8590	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith, Jenova
+EV_FOREE_8610	Cloud, Zack
+EV_FOREE_8611	Cloud, Zack, Sephiroth
+EV_FOREE_8630	Cloud, Zack, Sephiroth
+EV_FOREE_8640	Cloud, Sephiroth
+EV_FOREE_8650	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith, Sephiroth
+EV_FOREE_8670	Barret, Tifa, Red XIII, Yuffie, Cait Sith, Sephiroth
+EV_FOREE_8671	Zack
+EV_FOREE_8672	Cloud, Zack, Sephiroth
+EV_FOREE_8690	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith, Zack, Sephiroth
+EV_FOREE_8710	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Sephiroth
+EV_FOREE_8790	Cloud, Aerith, Sephiroth
+EV_FOREE_8791	Cloud, Aerith
+EV_FOREE_8990	Zack
+EV_FOREE_8991	Zack
+EV_GOLDE_0020	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_GOLDE_0025	Cloud, Barret, Red XIII, Elena, Palmer, Rude
+EV_GOLDE_0030	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_0031	Yuffie
+EV_GOLDE_0032	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Andrea Rhodea, Dio
+EV_GOLDE_0040	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Dio
+EV_GOLDE_0050	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Dio
+EV_GOLDE_0060	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Dio
+EV_GOLDE_0200	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Sephiroth
+EV_GOLDE_0250	Cloud, Barret, Cait Sith
+EV_GOLDE_0270	Cloud, Barret
+EV_GOLDE_0280	Cloud, Barret, Cait Sith
+EV_GOLDE_0300	Cloud, Barret, Cait Sith
+EV_GOLDE_0330	Elena, Palmer, Rude
+EV_GOLDE_0370	Cloud, Barret
+EV_GOLDE_0410	Cloud
+EV_GOLDE_0500	Cloud
+EV_GOLDE_0550	Barret, Dyne
+EV_GOLDE_0600	Dio
+EV_GOLDE_0950	Cloud, Aerith
+EV_GOLDE_0960	Cloud, Tifa
+EV_GOLDE_0970	Cloud, Yuffie
+EV_GOLDE_0975	Cloud
+EV_GOLDE_0977	Cloud
+EV_GOLDE_1200	Barret, Dyne
+EV_GOLDE_1220	Cloud, Aerith, Cait Sith
+EV_GOLDE_1230	Cloud, Tifa, Cait Sith
+EV_GOLDE_1240	Cloud, Yuffie, Cait Sith
+EV_GOLDE_1245	Cloud, Cait Sith
+EV_GOLDE_1290	Cloud, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Dio
+EV_GOLDE_1415	Cloud, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_1420	Cloud, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_1900	Cloud
+EV_GOLDE_2020	Cloud, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_2030	Cloud, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_2040	Cloud, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_2060	Cloud, Ester
+EV_GOLDE_3020	Cloud, Ester, Joe
+EV_GOLDE_3090	Cloud, Joe, Palmer, Rude
+EV_GOLDE_3096	Rude
+EV_GOLDE_3098	Cloud, Joe, Palmer, Rude
+EV_GOLDE_3560	Cloud
+EV_GOLDE_3561	Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_3565	Cloud, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Ester
+EV_GOLDE_3610	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_3620	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_3630	Barret, Dyne, Scarlet
+EV_GOLDE_3640	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_3650	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_3680	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Elena, Rude
+EV_GOLDE_3710	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_3711	Cloud, Barret, Aerith
+EV_GOLDE_3712	Cloud, Barret
+EV_GOLDE_3713	Cloud, Barret, Aerith, Red XIII
+EV_GOLDE_3720	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Elena, Rude
+EV_GOLDE_3730	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Dyne
+EV_GOLDE_4140	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_GOLDE_4150	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_GOLDE_4190	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_GOLDE_4620	Cloud, Aerith, Cait Sith, Dio, Kotch, Burke
+EV_GOLDE_4640	Cloud, Aerith, Cait Sith, Dio
+EV_GOLDE_4648	Cloud, Aerith, Cait Sith
+EV_GOLDE_4650	Cloud
+EV_GOLDE_4651	Aerith, Marlene
+EV_GOLDE_4652	Cloud
+EV_GOLDE_4700	Cloud
+EV_GOLDE_4820	Cloud, Aerith
+EV_GOLDE_4825	Cloud, Tifa
+EV_GOLDE_4830	Cloud, Yuffie
+EV_GOLDE_4835	Cloud, Barret
+EV_GOLDE_4840	Cloud, Red XIII
+EV_GOLDE_4845	Cloud, Cait Sith, Vincent, Cid
+EV_GOLDE_4850	Cloud, Aerith, Joe
+EV_GOLDE_4855	Tifa, Aerith
+EV_GOLDE_4860	Cloud, Aerith
+EV_GOLDE_4865	Cloud, Tifa, Joe
+EV_GOLDE_4870	Cloud, Tifa
+EV_GOLDE_4875	Cloud, Yuffie, Joe
+EV_GOLDE_4880	Cloud, Barret, Joe
+EV_GOLDE_4885	Cloud, Red XIII, Joe
+EV_GOLDE_4890	Cloud, Cait Sith, Vincent, Cid, Joe
+EV_GOLDE_4895	Cloud, Aerith
+EV_GOLDE_4900	Cloud, Tifa
+EV_GOLDE_4905	Cloud, Yuffie
+EV_GOLDE_4910	Cloud, Barret
+EV_GOLDE_4915	Cloud, Red XIII
+EV_GOLDE_4920	Cloud, Cait Sith, Vincent, Cid
+EV_GOLDE_5000	Cloud, Darkstar, Elena, Rude, Rufus, Tseng
+EV_GOLDE_5001	Cloud
+EV_GOLDE_5290	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid, Elena, Rude, Rufus, Tseng
+EV_GOLDE_5300	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Vincent, Cid
+EV_GOLDE_6050	Cloud, Joe
+EV_GOLDE_6090	Cloud, Joe
+EV_GOLDE_6100	Cloud, Joe
+EV_GOLDE_6110	Cloud, Tifa, Chocobo Sam
+EV_GOLDE_6112	Cloud, Tifa, Chocobo Sam
+EV_GOLDE_6113	Don Corneo
+EV_GOLDE_6114	Cloud, Tifa, Chocobo Sam
+EV_GOLDE_7190	Cloud
+EV_GOLDE_7500	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_GOLDE_7501	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_GOLDE_7502	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_GOLDE_7503	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_GOLDE_7504	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_GOLDE_7505	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_GOLDE_7510	Jessie
+EV_GOLDE_7520	Cloud, Barret, Tifa, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_GOLDE_7530	Cloud, Cait Sith
+EV_GOLDE_7540	Cloud
+EV_GOLDE_7545	Cloud
+EV_GOLDE_7550	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_7560	Cloud, Barret
+EV_GOLDE_7565	Cloud, Barret, Red XIII, Sephiroth
+EV_GOLDE_7570	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_7575	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_7580	Cloud, Red XIII
+EV_GOLDE_7585	Cloud, Red XIII
+EV_GOLDE_7590	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GOLDE_7595	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_GOLDE_7600	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_GOLDE_7610	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_GOLDE_7620	Cloud, Tifa, Aerith, Yuffie
+EV_GOLDE_7630	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid, Andrea Rhodea, Biggs, Chadley, Chocobo Sam, Dio, Jessie, Madam M, Wedge
+EV_GOLDE_7640	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid, Andrea Rhodea, Chocobo Sam, Dio, Madam M
+EV_GOLDE_8010	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Dyne
+EV_GOLDE_8020	Barret, Dyne
+EV_GOLDE_8030	Barret, Dyne
+EV_GOLDE_8090	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Dyne
+EV_GOLDE_8091	Marlene
+EV_GOLDE_8092	Barret, Dyne
+EV_GOLDE_8093	Dyne, Eleanor
+EV_GOLDE_8094	Barret, Dyne
+EV_GOLDE_8110	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Elena, Palmer, Rude
+EV_GOLDE_8120	Cloud, Tifa, Aerith, Red XIII, Yuffie, Palmer
+EV_GOLDE_8190	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Dio, Dyne, Elena, Palmer, Rude
+EV_GOLDE_8300	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid, Don Corneo, Dio, Kotch, Burke
+EV_GOLDE_8400	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Kotch, Burke
+EV_GOLDE_8500	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Kotch, Burke
+EV_GOLDE_8600	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid, Don Corneo, Kotch, Burke
+EV_GOLDE_8610	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Don Corneo
+EV_GOLDE_8690	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Don Corneo, Kotch, Burke
+EV_GOLDE_8700	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid, Dio, Elena, Rude
+EV_GOLDE_8705	Cloud, Tifa, Aerith, Dio, Elena, Kotch, Rude, Burke
+EV_GOLDE_8710	Cloud, Tifa, Aerith, Elena, Rude
+EV_GOLDE_8800	Cloud, Tifa, Aerith, Darkstar, Elena, Rude, Rufus, Tseng
+EV_GOLDE_8810	Cloud, Darkstar, Rufus
+EV_GOLDE_8890	Cloud, Tifa, Aerith, Darkstar, Kotch, Rufus, Burke
+EV_GONGE_0010	Cait Sith, Reeve, Tseng
+EV_GONGE_0020	Darkstar, Rufus, Tseng
+EV_GONGE_0030	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GONGE_0060	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GONGE_1010	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GONGE_1050	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Cissnei
+EV_GONGE_1090	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Cissnei
+EV_GONGE_1210	Cloud, Aerith
+EV_GONGE_1240	Cloud, Tifa, Aerith
+EV_GONGE_1310	Cloud, Yuffie
+EV_GONGE_1320	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Cissnei
+EV_GONGE_2020	Cloud, Barret, Red XIII, Cait Sith, Sephiroth
+EV_GONGE_2030	Scarlet
+EV_GONGE_2070	Cloud, Barret, Red XIII, Cait Sith, Scarlet
+EV_GONGE_3010	Tifa, Aerith, Yuffie, Cissnei
+EV_GONGE_3020	Tifa, Aerith, Yuffie, Cissnei
+EV_GONGE_3080	Cloud, Barret, Tifa, Red XIII, Cait Sith, Sephiroth, Scarlet
+EV_GONGE_3090	Cloud, Tifa
+EV_GONGE_3140	Tifa
+EV_GONGE_3200	Tifa, Sephiroth
+EV_GONGE_3201	Cloud, Barret, Tifa, Aerith, Sephiroth, Zangan
+EV_GONGE_3202	Tifa
+EV_GONGE_3210	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GONGE_3220	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GONGE_4010	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_GONGE_4020	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Cissnei
+EV_GONGE_4080	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Cid
+EV_GONGE_4100	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Cid
+EV_GONGE_4110	Hojo, Roche
+EV_GONGE_6010	Cloud, Vincent
+EV_GONGE_8010	Cloud, Barret, Red XIII, Cait Sith
+EV_GONGE_8020	Cloud, Barret, Red XIII, Cait Sith
+EV_GONGE_8090	Cloud, Barret, Red XIII, Cait Sith, Sephiroth, Scarlet
+EV_GONGE_8110	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Scarlet
+EV_GONGE_8120	Tifa, Aerith, Yuffie, Scarlet
+EV_GONGE_8190	Tifa, Aerith, Yuffie, Scarlet
+EV_GRASE_0010	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_0020	Tifa, Aerith
+EV_GRASE_0022	Tifa, Aerith
+EV_GRASE_0030	Cloud, Barret, Tifa, Red XIII
+EV_GRASE_0060	Cloud, Sephiroth, Broden
+EV_GRASE_0090	Cloud, Tifa
+EV_GRASE_0100	Cloud, Tifa
+EV_GRASE_0110	Cloud, Barret, Red XIII
+EV_GRASE_1000	Cloud
+EV_GRASE_1035	Cloud, Red XIII
+EV_GRASE_1180	Cloud, Aerith
+EV_GRASE_1230	Cloud, Aerith
+EV_GRASE_1240	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_1270	Cloud, Aerith, Broden
+EV_GRASE_1350	Cloud, Aerith, Broden
+EV_GRASE_1380	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_1420	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_1580	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_1620	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_1660	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_1710	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_2030	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_2050	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_2080	Cloud, Barret, Tifa, Aerith, Red XIII, Chadley
+EV_GRASE_2140	Cloud, Chadley
+EV_GRASE_2250	Cloud, Barret, Tifa, Aerith, Red XIII, Sephiroth
+EV_GRASE_2280	Cloud, Barret, Tifa, Aerith, Red XIII, Sephiroth, Midgardsormr
+EV_GRASE_2290	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_3000	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_3030	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_3080	Cloud, Tifa, Aerith
+EV_GRASE_3130	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_3200	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_3250	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_3300	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_3320	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_GRASE_8010	Cloud, Barret, Tifa, Aerith, Red XIII, Midgardsormr
+EV_GRASE_8020	Cloud, Barret, Tifa, Aerith, Red XIII, Midgardsormr
+EV_GRASE_8030	Cloud, Barret, Tifa, Aerith, Red XIII, Midgardsormr
+EV_GRASE_8090	Cloud, Barret, Tifa, Aerith, Red XIII, Midgardsormr
+EV_GRASE_8110	Cloud, Tifa, Aerith, Elena, Rude
+EV_GRASE_8120	Cloud, Tifa, Aerith, Elena, Rude
+EV_GRASE_8190	Cloud, Barret, Tifa, Aerith, Red XIII, Elena, Rude, Tseng
+EV_GRASE_8210	Barret, Red XIII
+EV_GRASE_8220	Barret, Red XIII
+EV_GRASE_8290	Barret, Red XIII
+EV_JUNOE_0010	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_JUNOE_0050	Cloud, Barret, Tifa, Aerith, Red XIII, Rhonda
+EV_JUNOE_0170	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Priscilla, Rhonda
+EV_JUNOE_0190	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Priscilla, Rhonda
+EV_JUNOE_0290	Cloud, Aerith, Red XIII
+EV_JUNOE_0330	Cloud, Tifa
+EV_JUNOE_0380	Cloud
+EV_JUNOE_0390	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Roche
+EV_JUNOE_0410	Cloud, Barret, Tifa, Aerith, Red XIII, Roche, Rhonda
+EV_JUNOE_0440	Cloud, Barret, Tifa, Aerith, Red XIII, Priscilla
+EV_JUNOE_0470	Cloud, Barret, Tifa, Aerith, Red XIII, Priscilla
+EV_JUNOE_0490	Cloud, Barret, Tifa, Aerith, Red XIII, Priscilla
+EV_JUNOE_0500	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_JUNOE_2030	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_JUNOE_2070	Rufus, Tseng
+EV_JUNOE_2071	Rufus
+EV_JUNOE_2072	Rufus, Tseng
+EV_JUNOE_2100	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_JUNOE_2150	Cloud, Tifa, Aerith
+EV_JUNOE_2180	Cloud, Tifa, Aerith
+EV_JUNOE_2210	Cloud, Tifa, Aerith
+EV_JUNOE_2224	Cloud, Tifa, Aerith
+EV_JUNOE_2225	Cloud, Tifa, Aerith
+EV_JUNOE_2240	Cloud, Tifa, Aerith
+EV_JUNOE_2280	Cloud, Tifa, Aerith
+EV_JUNOE_2330	Cloud, Tifa, Aerith, Rude
+EV_JUNOE_2420	Cloud, Tifa, Aerith
+EV_JUNOE_2440	Cloud, Barret, Tifa, Aerith
+EV_JUNOE_2515	Cloud, Tifa, Aerith
+EV_JUNOE_2530	Heidegger, Rufus
+EV_JUNOE_2551	Cloud, Tifa, Aerith
+EV_JUNOE_2552	Cloud, Tifa, Aerith
+EV_JUNOE_2553	Cloud, Tifa, Aerith
+EV_JUNOE_2554	Cloud, Tifa, Aerith
+EV_JUNOE_2555	Cloud, Tifa, Aerith
+EV_JUNOE_2556	Cloud, Tifa, Aerith, Heidegger, Rufus
+EV_JUNOE_2557	Cloud, Tifa, Aerith
+EV_JUNOE_2558	Cloud, Tifa, Aerith, Roche
+EV_JUNOE_2560	Tseng
+EV_JUNOE_2570	Cloud, Tifa, Aerith, Yuffie, Heidegger, Roche, Rufus
+EV_JUNOE_2580	Cloud, Tifa, Aerith, Heidegger, Roche
+EV_JUNOE_2590	Cloud, Tifa, Aerith, Heidegger, Roche, Rufus
+EV_JUNOE_2600	Cloud, Tifa, Aerith, Heidegger, Roche, Rufus
+EV_JUNOE_2610	Barret, Red XIII, Yuffie
+EV_JUNOE_2620	Cloud, Tifa, Aerith, Heidegger, Rufus
+EV_JUNOE_2630	Yuffie
+EV_JUNOE_2640	Cloud, Tifa, Aerith, Heidegger, Rufus
+EV_JUNOE_2660	Cloud, Tifa, Aerith, Yuffie, Heidegger, Rufus
+EV_JUNOE_2680	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie
+EV_JUNOE_2690	Cloud, Tifa, Aerith, Rufus
+EV_JUNOE_2700	Yuffie
+EV_JUNOE_2703	Yuffie
+EV_JUNOE_2705	Yuffie
+EV_JUNOE_2710	Cloud, Tifa, Aerith, Heidegger, Roche, Rufus
+EV_JUNOE_2730	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_JUNOE_2870	Cloud
+EV_JUNOE_2880	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_JUNOE_2890	Cloud, Barret, Tifa, Aerith, Red XIII, Titov, Kyrie
+EV_JUNOE_4010	Cloud, Barret, Red XIII, Andrea Rhodea, Madam M
+EV_JUNOE_4011	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_JUNOE_4015	Cloud, Barret, Tifa, Aerith, Red XIII, Titov
+EV_JUNOE_4500	Cloud, Barret, Tifa, Aerith, Red XIII, Andrea Rhodea, Chadley, Titov, Madam M
+EV_JUNOE_4601	Cloud, Barret, Red XIII
+EV_JUNOE_4680	Cloud, Tifa, Aerith, Red XIII, Titov
+EV_JUNOE_4690	Cloud, Aerith, Red XIII
+EV_JUNOE_4700	Cloud, Aerith, Red XIII
+EV_JUNOE_4760	Cloud, Tifa
+EV_JUNOE_4770	Cloud, Tifa
+EV_JUNOE_4780	Titov, Hojo
+EV_JUNOE_8010	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Priscilla, Rhonda
+EV_JUNOE_8020	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_JUNOE_8090	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_JUNOE_8110	Cloud, Roche
+EV_JUNOE_8120	Cloud, Roche
+EV_JUNOE_8190	Cloud, Roche
+EV_JUNOE_8210	Cloud, Barret, Tifa, Yuffie, Sephiroth, Titov, Jenova
+EV_JUNOE_8220	Cloud, Barret, Tifa, Jenova
+EV_JUNOE_8230	Cloud, Barret, Tifa, Jenova
+EV_JUNOE_8290	Cloud, Barret, Tifa, Aerith, Red XIII, Sephiroth, Jenova
+EV_JUNOE_9100	Cloud, Tifa, Aerith
+EV_JUNOE_9110	Cloud, Tifa, Aerith
+EV_JUNOE_9900	Cloud
+EV_MIDGR_0020	Cloud, Zack, Kyrie
+EV_MIDGR_0024	Cloud, Zack, Kyrie
+EV_MIDGR_0025	Cloud, Zack
+EV_MIDGR_0027	Cloud, Zack
+EV_MIDGR_0029	Cloud, Zack
+EV_MIDGR_0030	Red XIII, Zack
+EV_MIDGR_0048	Aerith, Red XIII, Zack
+EV_MIDGR_0050	Aerith, Red XIII, Zack
+EV_MIDGR_1010	Zack, Elmyra
+EV_MIDGR_1020	Zack, Elmyra
+EV_MIDGR_1030	Cloud, Aerith, Zack, Elmyra
+EV_MIDGR_1040	Cloud, Aerith, Zack, Elmyra
+EV_MIDGR_2030	Zack, Elmyra, Marlene
+EV_MIDGR_2040	Biggs
+EV_MIDGR_2050	Zack, Elmyra, Marlene
+EV_MIDGR_3010	Zack
+EV_MIDGR_3040	Zack, Biggs
+EV_MIDGR_4010	Zack, Biggs
+EV_MIDGR_4020	Biggs
+EV_MIDGR_4030	Zack, Biggs
+EV_MIDGR_4050	Zack, Biggs
+EV_MIDGR_4070	Zack, Biggs
+EV_MIDGR_4120	Zack, Biggs, Kyrie
+EV_MIDGR_4130	Elmyra, Marlene
+EV_MIDGR_4150	Zack, Biggs
+EV_MIDGR_4160	Cloud, Aerith, Zack, Elmyra, Marlene
+EV_MIDGR_5010	Cloud, Aerith, Zack, Elmyra, Marlene
+EV_MIDGR_5020	Cloud, Aerith, Zack, Marlene
+EV_MIDGR_5025	Cloud, Aerith, Zack, Marlene
+EV_MIDGR_5030	Zack, Elmyra
+EV_MIDGR_5035	Zack, Elmyra
+EV_MIDGR_5060	Zack, Biggs
+EV_MIDGR_6010	Elena, Hojo, Roche, Reno, Rude, Rufus, Tseng
+EV_MIDGR_6030	Zack
+EV_MIDGR_6040	Cloud, Aerith, Zack, Marlene
+EV_MIDGR_6050	Zack
+EV_MIDGR_6060	Cloud, Aerith
+EV_MIDGR_6062	Cloud, Aerith
+EV_MIDGR_6070	Cloud, Aerith
+EV_MIDGR_6080	Cloud, Aerith
+EV_MIDGR_6085	Cloud, Aerith
+EV_MIDGR_6090	Cloud, Aerith
+EV_MIDGR_6095	Cloud, Aerith
+EV_MIDGR_6100	Zack
+EV_MIDGR_6110	Cloud, Aerith
+EV_MIDGR_6120	Cloud, Aerith
+EV_MIDGR_6130	Zack, Biggs
+EV_MIDGR_6140	Cloud, Aerith
+EV_MIDGR_6150	Zack, Sephiroth, Johnny
+EV_MIDGR_6160	Zack
+EV_MIDGR_6170	Cloud, Aerith, Zack, Sephiroth
+EV_MIDGR_6171	Cloud
+EV_MIDGR_6173	Cloud
+EV_NIBLE_0120	Cloud, Sephiroth
+EV_NIBLE_0130	Cloud, Sephiroth
+EV_NIBLE_0135	Cloud, Sephiroth
+EV_NIBLE_0140	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_NIBLE_0150	Cloud, Sephiroth
+EV_NIBLE_0230	Cloud, Claudia
+EV_NIBLE_0320	Cloud
+EV_NIBLE_0350	Cloud, Zangan
+EV_NIBLE_0380	Cloud, Sephiroth
+EV_NIBLE_0385	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_NIBLE_0390	Cloud, Tifa, Sephiroth, Brian Lockhart
+EV_NIBLE_0400	Cloud, Tifa, Sephiroth
+EV_NIBLE_0420	Cloud, Tifa, Sephiroth
+EV_NIBLE_0430	Cloud, Tifa, Sephiroth
+EV_NIBLE_0440	Cloud, Tifa, Sephiroth
+EV_NIBLE_0460	Cloud, Tifa, Sephiroth
+EV_NIBLE_0600	Cloud, Tifa, Sephiroth
+EV_NIBLE_0610	Cloud, Tifa, Sephiroth
+EV_NIBLE_0620	Cloud, Tifa, Sephiroth
+EV_NIBLE_0630	Cloud, Tifa, Sephiroth
+EV_NIBLE_0650	Cloud, Tifa, Sephiroth
+EV_NIBLE_0690	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_NIBLE_0710	Cloud, Tifa, Sephiroth
+EV_NIBLE_0770	Cloud, Sephiroth
+EV_NIBLE_0775	Cloud, Sephiroth
+EV_NIBLE_0780	Cloud, Sephiroth
+EV_NIBLE_0800	Cloud, Sephiroth, Hojo
+EV_NIBLE_0810	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_NIBLE_0815	Cloud
+EV_NIBLE_0890	Cloud, Sephiroth
+EV_NIBLE_0900	Cloud
+EV_NIBLE_0910	Cloud, Sephiroth
+EV_NIBLE_0912	Cloud, Sephiroth
+EV_NIBLE_0914	Cloud, Sephiroth
+EV_NIBLE_0915	Cloud, Barret, Tifa, Aerith, Red XIII
+EV_NIBLE_0916	Cloud
+EV_NIBLE_0920	Cloud, Zangan
+EV_NIBLE_0930	Cloud
+EV_NIBLE_0940	Cloud
+EV_NIBLE_0950	Cloud
+EV_NIBLE_0952	Cloud, Sephiroth
+EV_NIBLE_0960	Cloud, Sephiroth
+EV_NIBLE_0970	Cloud
+EV_NIBLE_0980	Cloud, Tifa, Brian Lockhart
+EV_NIBLE_0990	Cloud, Tifa, Sephiroth
+EV_NIBLE_1000	Cloud, Sephiroth
+EV_NIBLE_2030	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Sephiroth
+EV_NIBLE_2031	Cloud, Sephiroth
+EV_NIBLE_2032	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_NIBLE_2050	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_NIBLE_2052	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_NIBLE_2060	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_NIBLE_2080	Cloud, Tifa, Aerith
+EV_NIBLE_2082	Cloud, Tifa, Aerith
+EV_NIBLE_2210	Cloud, Zack
+EV_NIBLE_2300	Heidegger, Rufus
+EV_NIBLE_2330	Cloud, Tifa, Yuffie, Zack, Sephiroth
+EV_NIBLE_2350	Cloud, Tifa, Yuffie, Sephiroth
+EV_NIBLE_2380	Cloud, Tifa, Yuffie
+EV_NIBLE_2420	Cloud, Tifa, Yuffie, Brian Lockhart
+EV_NIBLE_2430	Cloud, Tifa, Yuffie, Cait Sith, Sephiroth
+EV_NIBLE_2530	Barret, Aerith, Cait Sith, Hojo
+EV_NIBLE_2540	Barret, Aerith, Cait Sith
+EV_NIBLE_2690	Barret, Aerith, Cait Sith, Hojo
+EV_NIBLE_2740	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent
+EV_NIBLE_2760	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_NIBLE_2800	Cloud, Tifa, Aerith
+EV_NIBLE_2830	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent
+EV_NIBLE_2840	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_NIBLE_2850	Elmyra
+EV_NIBLE_2860	Elmyra, Rhonda
+EV_NIBLE_2870	Aerith, Cait Sith, Darkstar, Heidegger, Hojo, Palmer, Reeve, Rufus, Scarlet, Tseng
+EV_NIBLE_2880	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith
+EV_NIBLE_2890	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Cid
+EV_NIBLE_2910	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent, Cid
+EV_NIBLE_5000	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Chadley
+EV_NIBLE_5010	Hojo
+EV_NIBLE_5020	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Broden
+EV_NIBLE_5022	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Broden
+EV_NIBLE_5030	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Broden
+EV_NIBLE_5040	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Sephiroth, Gilgamesh
+EV_NIBLE_5050	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Sephiroth, Gilgamesh
+EV_NIBLE_8010	Cloud, Tifa, Sephiroth
+EV_NIBLE_8020	Cloud, Sephiroth
+EV_NIBLE_8030	Cloud, Sephiroth
+EV_NIBLE_8090	Cloud, Tifa, Sephiroth
+EV_NIBLE_8110	Cloud, Tifa, Yuffie
+EV_NIBLE_8190	Cloud, Tifa, Yuffie
+EV_NIBLE_8210	Barret, Aerith, Cait Sith, Hojo
+EV_NIBLE_8220	Barret, Aerith, Cait Sith
+EV_NIBLE_8290	Barret, Aerith, Cait Sith, Hojo
+EV_NIBLE_8310	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent
+EV_NIBLE_8320	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent
+EV_NIBLE_8390	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Vincent
+EV_NIBLE_8410	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Sephiroth
+EV_NIBLE_8420	Cloud
+EV_NIBLE_8490	Cloud, Barret, Tifa, Aerith, Red XIII, Yuffie, Cait Sith, Roche
+EV_NIBLE_8510	Cait Sith
+EV_NIBLE_8590	Barret, Aerith, Cait Sith
+EV_NIBLE_9000	Cloud, Sephiroth

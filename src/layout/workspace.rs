@@ -77,7 +77,6 @@ impl Widget<Message, Theme, iced::Renderer> for Grip {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Panel {
-    Character,
     Browser,
     View,
     Pose,
@@ -85,17 +84,10 @@ pub(super) enum Panel {
 }
 
 impl Panel {
-    const ALL: [Self; 5] = [
-        Self::Character,
-        Self::Browser,
-        Self::View,
-        Self::Pose,
-        Self::Screenshot,
-    ];
+    const ALL: [Self; 4] = [Self::Browser, Self::View, Self::Pose, Self::Screenshot];
 
     fn name(self) -> &'static str {
         match self {
-            Self::Character => "character",
             Self::Browser => "browser",
             Self::View => "view",
             Self::Pose => "pose",
@@ -105,8 +97,7 @@ impl Panel {
 
     fn preferred_height(self) -> f32 {
         match self {
-            Self::Character => 150.,
-            Self::Browser => 440.,
+            Self::Browser => 598.,
             Self::View => 444.,
             Self::Pose => 166.,
             Self::Screenshot => 310.,
@@ -115,7 +106,7 @@ impl Panel {
 
     fn minimum_height(self) -> f32 {
         match self {
-            Self::Browser => 438.,
+            Self::Browser => 596.,
             _ => self.preferred_height() - 1.,
         }
     }
@@ -167,15 +158,14 @@ fn default_grid() -> State<Panel> {
         )
     }
 
-    use Panel::{Browser, Character, Pose, Screenshot, View};
+    use Panel::{Browser, Pose, Screenshot, View};
     let (right, bottom_height) = above(
         Pose,
         Configuration::Pane(Screenshot),
         Screenshot.preferred_height(),
     );
     let bottom = split(Axis::Vertical, 0.5, Configuration::Pane(View), right);
-    let (browser, height) = above(Browser, bottom, bottom_height);
-    State::with_configuration(above(Character, browser, height).0)
+    State::with_configuration(above(Browser, bottom, bottom_height).0)
 }
 
 pub(super) fn encode(grid: &State<Panel>) -> String {
@@ -198,16 +188,24 @@ pub(super) fn encode(grid: &State<Panel>) -> String {
 }
 
 pub(super) fn decode(saved: &str) -> Option<State<Panel>> {
+    /// The character controls were a panel of their own before they joined the browser.
+    const RETIRED: &str = "character";
+
+    /// The inner value is `None` where only the retired panel was.
     fn decode_node(
         value: &serde_json::Value,
         seen: &mut [bool; Panel::ALL.len()],
-    ) -> Option<Configuration<Panel>> {
+        retired: &mut bool,
+    ) -> Option<Option<Configuration<Panel>>> {
         if let Some(name) = value.as_str() {
+            if name == RETIRED {
+                return (!std::mem::replace(retired, true)).then_some(None);
+            }
             let index = Panel::ALL.iter().position(|panel| panel.name() == name)?;
             if std::mem::replace(&mut seen[index], true) {
                 return None;
             }
-            return Some(Configuration::Pane(Panel::ALL[index]));
+            return Some(Some(Configuration::Pane(Panel::ALL[index])));
         }
         let [axis, ratio, first, second] = value.as_array()?.as_slice() else {
             return None;
@@ -221,19 +219,31 @@ pub(super) fn decode(saved: &str) -> Option<State<Panel>> {
         if !(ratio > 0. && ratio < 1.) {
             return None;
         }
-        Some(Configuration::Split {
-            axis,
-            ratio,
-            a: Box::new(decode_node(first, seen)?),
-            b: Box::new(decode_node(second, seen)?),
+        let first = decode_node(first, seen, retired)?;
+        let second = decode_node(second, seen, retired)?;
+        Some(match (first, second) {
+            (Some(a), Some(b)) => Some(Configuration::Split {
+                axis,
+                ratio,
+                a: Box::new(a),
+                b: Box::new(b),
+            }),
+            (first, second) => first.or(second),
         })
     }
 
     let mut seen = [false; Panel::ALL.len()];
-    let configuration = decode_node(&serde_json::from_str(saved).ok()?, &mut seen)?;
-    seen.into_iter()
-        .all(|seen| seen)
-        .then(|| State::with_configuration(configuration))
+    let mut retired = false;
+    let configuration = decode_node(&serde_json::from_str(saved).ok()?, &mut seen, &mut retired)?;
+    if !seen.into_iter().all(|seen| seen) {
+        return None;
+    }
+    let mut grid = State::with_configuration(configuration?);
+    if retired {
+        // The browser needs more height now. A wide, short viewport keeps the saved widths.
+        fit_dividers(&mut grid, Size::new(1600., 0.));
+    }
+    Some(grid)
 }
 
 pub(super) fn canvas_size(grid: &State<Panel>, viewport: Size, startup: bool) -> Size {
@@ -375,8 +385,8 @@ mod tests {
         let mut grid = startup_grid().clone();
         let pane = |panel| *grid.iter().find(|(_, value)| **value == panel).unwrap().0;
         let view = pane(Panel::View);
-        let character = pane(Panel::Character);
-        grid.drop(view, Target::Pane(character, Region::Edge(Edge::Right)));
+        let browser = pane(Panel::Browser);
+        grid.drop(view, Target::Pane(browser, Region::Edge(Edge::Right)));
         let viewport = Size::new(316., 520.);
         fit_dividers(&mut grid, viewport);
 
@@ -386,7 +396,7 @@ mod tests {
             assert!(regions[pane].height >= panel.minimum_height());
             assert!(regions[pane].width >= CONTENT_WIDTH);
         }
-        assert_eq!(regions[&view].y, regions[&character].y);
+        assert_eq!(regions[&view].y, regions[&browser].y);
         assert!(size.height > viewport.height);
     }
 
@@ -413,6 +423,24 @@ mod tests {
         };
         assert_eq!(by_panel(&restored), by_panel(&grid));
         assert_ne!(by_panel(&restored), by_panel(startup_grid()));
+    }
+
+    #[test]
+    fn a_layout_saved_with_the_character_panel_keeps_its_arrangement() {
+        let saved = r#"["vertical",0.6,["horizontal",0.2,"character","browser"],["horizontal",0.5,"view",["horizontal",0.4,"pose","screenshot"]]]"#;
+        let grid = decode(saved).unwrap();
+        assert_eq!(grid.len(), Panel::ALL.len());
+        let size = canvas_size(&grid, Size::new(1600., 0.), false);
+        let regions = grid.layout().pane_regions(GAP, MIN_PANEL_SIZE, size);
+        let region = |panel| regions[grid.iter().find(|(_, value)| **value == panel).unwrap().0];
+        for (pane, panel) in grid.iter() {
+            assert!(regions[pane].height >= panel.minimum_height());
+        }
+        assert_eq!(region(Panel::Browser).height, size.height);
+        assert!((region(Panel::Browser).width / size.width - 0.6).abs() < 0.01);
+        assert!(region(Panel::View).y < region(Panel::Pose).y);
+        assert!(!encode(&grid).contains("character"));
+        assert!(decode(&saved.replace("\"view\"", "\"character\"")).is_none());
     }
 
     #[test]

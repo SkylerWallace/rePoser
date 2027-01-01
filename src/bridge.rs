@@ -239,9 +239,18 @@ fn parse_reply(text: &str, id: &str) -> Option<Result<String, String>> {
     let detail = lines.collect::<Vec<_>>().join("\n");
     match status {
         "ok" => Some(Ok(detail)),
-        "error" => Some(Err(detail)),
+        "error" => Some(Err(without_script_path(&detail).to_owned())),
         _ => None,
     }
+}
+
+/// Lua starts its messages with where they came from ("...\studio.lua:12: ").
+fn without_script_path(message: &str) -> &str {
+    message
+        .split_once("studio.lua:")
+        .and_then(|(_, rest)| rest.split_once(": "))
+        .filter(|(line, _)| !line.is_empty() && line.bytes().all(|byte| byte.is_ascii_digit()))
+        .map_or(message, |(_, text)| text)
 }
 
 #[cfg(test)]
@@ -323,6 +332,18 @@ mod tests {
         assert_eq!(
             parse_reply("42\terror\nWrong skeleton\n42\tend\n", "42"),
             Some(Err("Wrong skeleton".into()))
+        );
+    }
+
+    #[test]
+    fn errors_drop_the_script_path() {
+        assert_eq!(
+            without_script_path(r"...eStudio\native-runtime\4-01dd\studio.lua:6265: No race: wait."),
+            "No race: wait."
+        );
+        assert_eq!(
+            without_script_path("Could not read studio.lua: denied"),
+            "Could not read studio.lua: denied"
         );
     }
 }

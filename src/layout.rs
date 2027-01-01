@@ -13,9 +13,9 @@ use iced::{
 };
 use sk_iced::{
     components::{
-        Appearance, Button, ButtonTone, ColumnResize, DataTable, Dropdown, FormField, HeaderResize,
-        Panel, ScrollArea, Scrollbar, Slider, SplitLayout, Tab, TableHeader, Tooltip, UiContext,
-        VirtualList,
+        Appearance, Button, ButtonTone, ColumnResize, DataTable, Dialog, DialogCommands, Dropdown,
+        FormField, HeaderResize, Panel, ScrollArea, Scrollbar, Slider, SplitLayout, Tab,
+        TableHeader, Tooltip, UiContext, VirtualList,
     },
     motion::Policy,
     palette,
@@ -29,7 +29,11 @@ use std::{
     sync::OnceLock,
 };
 
+mod columns;
+mod cutscenes;
 mod workspace;
+use columns::{ColumnChoices, ColumnMenu, HeaderCell, TableColumn, table_header};
+pub(super) use cutscenes::CutsceneMessage;
 use workspace::Panel as WorkspacePanel;
 
 const PAGE_GUTTER: u16 = 8;
@@ -38,15 +42,22 @@ const PANEL_PADDING: f32 = 10.;
 const TITLE_SIDE_PADDING: f32 = 6.;
 const TITLE_TOP_PADDING: f32 = 4.;
 const BROWSER_TAB_HEIGHT: f32 = 40.;
+const CHARACTER_CONTROLS_HEIGHT: f32 = 92.;
+const CHARACTER_CARD_PADDING: f32 = 8.;
+/// Hidden for now so the clip list can use the row.
+const SHOW_INCLUDE_GAPS: bool = false;
 const SCREENSHOT_SINGLE_COLUMN_HEIGHT: f32 = 368.;
 const FAVORITE_WIDTH: f32 = 76.;
 const FAVORITE_MINIMUM: f32 = 68.;
-const GAMEPLAY_MINIMUMS: [f32; 3] = [108., 68., FAVORITE_MINIMUM];
-const COLUMN_MINIMUMS: [f32; 4] = [60., 108., 82., FAVORITE_MINIMUM];
+const LENGTH_WIDTH: f32 = 64.;
+const LENGTH_MINIMUM: f32 = 52.;
+const GAMEPLAY_MINIMUMS: [f32; 4] = [108., 68., LENGTH_MINIMUM, FAVORITE_MINIMUM];
+const COLUMN_MINIMUMS: [f32; 5] = [60., 108., 82., LENGTH_MINIMUM, FAVORITE_MINIMUM];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
     Animations,
+    Cutscenes,
     SavedPoses,
     PoseEditor,
     LightingEditor,
@@ -56,12 +67,16 @@ pub(super) enum Page {
 pub(super) enum LayoutMessage {
     ResizePanel(pane_grid::ResizeEvent, Size),
     DragPanel(pane_grid::DragEvent, Size),
-    ResizeColumn(usize, f32, f32),
-    ResizeGameplayColumn(usize, f32, f32),
+    ResizeColumn(TableColumn, f32, f32),
+    ToggleColumn(TableColumn, f32),
+    ColumnMenu(TableColumn, iced::Point, f32),
+    CloseColumnMenu,
+    Scrolled(iced::Vector),
     ResizePoseFavorites(f32),
     Page(Page),
     Search(String),
-    GameplayAnimations(bool),
+    AnimationSource(AnimationSource),
+    Cutscene(CutsceneMessage),
     Sort(SceneColumn),
     SortGameplay(GameplayColumn),
     SortPose(PoseColumn),
@@ -70,36 +85,57 @@ pub(super) enum LayoutMessage {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum AnimationSource {
+    Character,
+    Gameplay,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SavedPoseView {
     List,
     Grid,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum SceneColumn {
     Name,
     Region,
     Chapter,
     Description,
+    Cast,
+    Length,
     Favorite,
 }
 
 impl SceneColumn {
     const TEXT: [Self; 4] = [Self::Chapter, Self::Name, Self::Region, Self::Description];
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 6] = [
         Self::Chapter,
         Self::Name,
         Self::Region,
         Self::Description,
+        Self::Length,
+        Self::Favorite,
+    ];
+
+    const CUTSCENE: [Self; 7] = [
+        Self::Chapter,
+        Self::Description,
+        Self::Cast,
+        Self::Region,
+        Self::Name,
+        Self::Length,
         Self::Favorite,
     ];
 
     fn label(self) -> &'static str {
         match self {
             Self::Name => "Name",
+            Self::Cast => "Characters",
             Self::Region => "Region",
             Self::Chapter => "Chapter",
             Self::Description => "Description",
+            Self::Length => "Length",
             Self::Favorite => "Favorite",
         }
     }
@@ -110,27 +146,40 @@ impl SceneColumn {
             Self::Region => left.region.cmp(right.region),
             Self::Chapter => left.chapter.cmp(&right.chapter),
             Self::Description => left.description.cmp(right.description),
+            Self::Cast => left.cast.cmp(right.cast),
+            Self::Length => left
+                .seconds
+                .unwrap_or_default()
+                .total_cmp(&right.seconds.unwrap_or_default()),
             Self::Favorite => unreachable!(),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum GameplayColumn {
     Name,
     Group,
     Description,
+    Length,
     Favorite,
 }
 
 impl GameplayColumn {
-    const ALL: [Self; 4] = [Self::Name, Self::Group, Self::Description, Self::Favorite];
+    const ALL: [Self; 5] = [
+        Self::Name,
+        Self::Group,
+        Self::Description,
+        Self::Length,
+        Self::Favorite,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Self::Name => "Animation",
             Self::Group => "Group",
             Self::Description => "Description",
+            Self::Length => "Length",
             Self::Favorite => "Favorite",
         }
     }
@@ -161,17 +210,34 @@ struct Scene {
     chapter: u32,
     chapter_text: &'static str,
     description: &'static str,
+    cast: &'static str,
+    seconds: Option<f32>,
+    length: String,
 }
 
 impl Scene {
-    fn cell(&self, column: SceneColumn) -> &'static str {
+    fn cell(&self, column: SceneColumn) -> &str {
         match column {
             SceneColumn::Name => self.name,
             SceneColumn::Region => self.region,
             SceneColumn::Chapter => self.chapter_text,
             SceneColumn::Description => self.description,
+            SceneColumn::Cast => self.cast,
+            SceneColumn::Length => &self.length,
             SceneColumn::Favorite => unreachable!(),
         }
+    }
+
+    fn title(&self) -> &'static str {
+        if self.description.is_empty() {
+            self.name
+        } else {
+            self.description
+        }
+    }
+
+    fn cast(&self) -> impl Iterator<Item = &'static str> + use<> {
+        self.cast.split(", ").filter(|name| !name.is_empty())
     }
 }
 
@@ -237,18 +303,54 @@ fn character_gameplay_clips(character: &str) -> Vec<&'static str> {
         .collect()
 }
 
-fn character_scenes(character: &str) -> Vec<Scene> {
-    let packs: BTreeSet<_> = include_str!("../data/scene-packs.tsv")
-        .lines()
-        .filter_map(|row| row.split_once('\t').map(|(name, _)| name))
-        .collect();
-    let details: BTreeMap<_, _> = include_str!("../data/scene-details.tsv")
+fn gameplay_frames(clip: &str) -> Option<u32> {
+    static FRAMES: OnceLock<BTreeMap<&str, u32>> = OnceLock::new();
+    FRAMES
+        .get_or_init(|| {
+            include_str!("../data/gameplay-lengths.tsv")
+                .lines()
+                .skip(1)
+                .filter_map(|row| {
+                    let (clip, frames) = row.split_once('\t')?;
+                    Some((clip, frames.parse().ok()?))
+                })
+                .collect()
+        })
+        .get(clip)
+        .copied()
+}
+
+fn gameplay_length(clip: &str) -> String {
+    gameplay_frames(clip).map_or_else(String::new, |frames| {
+        clip_length(frames.saturating_sub(1) as f32 / 30.)
+    })
+}
+
+/// Clips are short, and their timeline counts seconds.
+fn clip_length(seconds: f32) -> String {
+    format!("{seconds:.1} s")
+}
+
+fn scene_length(seconds: f32) -> String {
+    let seconds = seconds.round() as u32;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// Each scene's own length and its characters' time on screen.
+fn scene_lengths() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    include_str!("../data/scene-lengths.tsv")
         .lines()
         .skip(1)
         .filter_map(|row| {
             let mut cells = row.split('\t');
-            Some((cells.next()?, (cells.next()?, cells.next()?)))
+            Some((cells.next()?, cells.next()?, cells.next()?))
         })
+}
+
+fn character_scenes(character: &str) -> Vec<Scene> {
+    let packs: BTreeSet<_> = include_str!("../data/scene-packs.tsv")
+        .lines()
+        .filter_map(|row| row.split_once('\t').map(|(name, _)| name))
         .collect();
     let pattern = format!("_{character}_");
     let scenes: BTreeSet<_> = include_str!("../data/character-clips.txt")
@@ -261,11 +363,60 @@ fn character_scenes(character: &str) -> Vec<Scene> {
                 .map(|(suffix, _)| suffix)
         })
         .collect();
-    scenes
-        .into_iter()
-        .filter_map(|suffix| {
-            // Catalog entries include the EV_ prefix; retain the static key from the pack index.
-            let name = *packs.get(format!("EV_{suffix}").as_str())?;
+    scene_catalog(
+        scenes
+            .into_iter()
+            .filter_map(|suffix| packs.get(format!("EV_{suffix}").as_str()).copied()),
+        scene_lengths()
+            .filter_map(|(name, _, characters)| {
+                let seconds = characters.split(',').find_map(|entry| {
+                    let (id, seconds) = entry.split_once('=')?;
+                    (id == character).then_some(seconds)
+                })?;
+                Some((name, seconds.parse().ok()?))
+            })
+            .collect(),
+        clip_length,
+    )
+}
+
+fn search_words(query: &str) -> Vec<String> {
+    query.split_whitespace().map(str::to_lowercase).collect()
+}
+
+fn full_cutscenes() -> Vec<Scene> {
+    scene_catalog(
+        include_str!("../data/scene-details.tsv")
+            .lines()
+            .skip(1)
+            .filter_map(|row| row.split_once('\t').map(|(name, _)| name)),
+        scene_lengths()
+            .filter_map(|(name, seconds, _)| Some((name, seconds.parse().ok()?)))
+            .collect(),
+        scene_length,
+    )
+}
+
+fn scene_catalog(
+    names: impl Iterator<Item = &'static str>,
+    lengths: BTreeMap<&str, f32>,
+    format_length: fn(f32) -> String,
+) -> Vec<Scene> {
+    let details: BTreeMap<_, _> = include_str!("../data/scene-details.tsv")
+        .lines()
+        .skip(1)
+        .filter_map(|row| {
+            let mut cells = row.split('\t');
+            Some((cells.next()?, (cells.next()?, cells.next()?)))
+        })
+        .collect();
+    let casts: BTreeMap<_, _> = include_str!("../data/cutscene-cast.tsv")
+        .lines()
+        .filter_map(|row| row.split_once('\t'))
+        .collect();
+    names
+        .filter_map(|name| {
+            let suffix = name.strip_prefix("EV_")?;
             let (chapter_text, description) = details.get(name).copied().unwrap_or_default();
             let region = match suffix.split_once('_')?.0 {
                 "COMON" => "Shared",
@@ -279,11 +430,15 @@ fn character_scenes(character: &str) -> Vec<Scene> {
                 "NIBLE" => "Nibel",
                 code => code,
             };
+            let seconds = lengths.get(name).copied();
             Some(Scene {
                 name,
+                seconds,
+                length: seconds.map_or_else(String::new, format_length),
                 region,
                 chapter_text,
                 description,
+                cast: casts.get(name).copied().unwrap_or_default(),
                 chapter: chapter_text.parse().unwrap_or(u32::MAX),
             })
         })
@@ -355,11 +510,12 @@ pub(super) struct Layout {
     workspace: Option<pane_grid::State<WorkspacePanel>>,
     dragging_panel: Option<pane_grid::Pane>,
     search: String,
-    gameplay: bool,
+    source: AnimationSource,
+    cutscenes: cutscenes::Cutscenes,
     gameplay_clips: Vec<&'static str>,
     gameplay_sort: GameplayColumn,
     gameplay_descending: bool,
-    gameplay_widths: [f32; 3],
+    gameplay_widths: [f32; 4],
     selected: &'static str,
     sort: SceneColumn,
     descending: bool,
@@ -371,7 +527,10 @@ pub(super) struct Layout {
     scenes: Vec<Scene>,
     visible: Vec<usize>,
     list_revision: u64,
-    column_widths: [f32; 4],
+    column_widths: [f32; 5],
+    columns: ColumnChoices,
+    column_menu: Option<ColumnMenu>,
+    workspace_scroll: iced::Vector,
     pose_favorite_width: f32,
 }
 
@@ -409,11 +568,12 @@ impl Layout {
             workspace: None,
             dragging_panel: None,
             search: String::new(),
-            gameplay: false,
+            source: AnimationSource::Character,
+            cutscenes: cutscenes::Cutscenes::new(),
             gameplay_clips: character_gameplay_clips("PC0002"),
             gameplay_sort: GameplayColumn::Name,
             gameplay_descending: false,
-            gameplay_widths: [163., 98., FAVORITE_WIDTH],
+            gameplay_widths: [163., 98., LENGTH_WIDTH, FAVORITE_WIDTH],
             selected: "",
             sort: SceneColumn::Chapter,
             descending: false,
@@ -427,10 +587,14 @@ impl Layout {
             scenes: character_scenes("PC0002"),
             visible: Vec::new(),
             list_revision: 0,
-            column_widths: [76., 119., 126., FAVORITE_WIDTH],
+            column_widths: [76., 119., 126., LENGTH_WIDTH, FAVORITE_WIDTH],
+            columns: ColumnChoices::default(),
+            column_menu: None,
+            workspace_scroll: iced::Vector::ZERO,
             pose_favorite_width: FAVORITE_WIDTH,
         };
         layout.refresh();
+        layout.refresh_cutscenes();
         layout
     }
 
@@ -449,13 +613,46 @@ impl Layout {
         self.selected = scene;
     }
 
+    pub(super) fn select_cast(&mut self, name: &'static str) {
+        self.cutscenes.select_cast(name);
+    }
+
+    fn refresh_cutscenes(&mut self) {
+        let mut visible = self.cutscenes.matching();
+        self.sort_scenes(&self.cutscenes.scenes, &mut visible);
+        self.cutscenes.visible = visible;
+        self.cutscenes.revision += 1;
+        self.cutscenes.drop_hidden_pick();
+    }
+
+    fn sort_scenes(&self, scenes: &[Scene], visible: &mut [usize]) {
+        visible.sort_by(|&a, &b| {
+            let (left, right) = (&scenes[a], &scenes[b]);
+            let order = if self.sort == SceneColumn::Favorite {
+                self.favorites
+                    .contains("animations", left.name)
+                    .cmp(&self.favorites.contains("animations", right.name))
+            } else {
+                self.sort.compare(left, right)
+            };
+            let order = if self.descending {
+                order.reverse()
+            } else {
+                order
+            };
+            // Scenes without a known length go last in both directions.
+            let unknown =
+                |scene: &Scene| self.sort == SceneColumn::Length && scene.seconds.is_none();
+            unknown(left)
+                .cmp(&unknown(right))
+                .then(order)
+                .then_with(|| left.name.cmp(right.name))
+        });
+    }
+
     fn refresh(&mut self) {
-        let words: Vec<_> = self
-            .search
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .collect();
-        if self.gameplay {
+        let words = search_words(&self.search);
+        if self.source == AnimationSource::Gameplay {
             self.visible = self
                 .gameplay_clips
                 .iter()
@@ -483,6 +680,7 @@ impl Layout {
                     GameplayColumn::Group => left_group.cmp(right_group),
                     GameplayColumn::Description => gameplay_description(left_group, left_name)
                         .cmp(gameplay_description(right_group, right_name)),
+                    GameplayColumn::Length => gameplay_frames(left).cmp(&gameplay_frames(right)),
                     GameplayColumn::Favorite => self
                         .favorites
                         .contains("animations", left)
@@ -500,7 +698,7 @@ impl Layout {
             self.list_revision += 1;
             return;
         }
-        self.visible = self
+        let mut visible: Vec<_> = self
             .scenes
             .iter()
             .enumerate()
@@ -515,22 +713,8 @@ impl Layout {
                     .then_some(index)
             })
             .collect();
-        self.visible.sort_by(|&a, &b| {
-            let (left, right) = (&self.scenes[a], &self.scenes[b]);
-            let order = if self.sort == SceneColumn::Favorite {
-                self.favorites
-                    .contains("animations", left.name)
-                    .cmp(&self.favorites.contains("animations", right.name))
-            } else {
-                self.sort.compare(left, right)
-            };
-            let order = if self.descending {
-                order.reverse()
-            } else {
-                order
-            };
-            order.then_with(|| left.name.cmp(right.name))
-        });
+        self.sort_scenes(&self.scenes, &mut visible);
+        self.visible = visible;
         self.list_revision += 1;
     }
 
@@ -557,23 +741,39 @@ impl Layout {
             LayoutMessage::DragPanel(pane_grid::DragEvent::Canceled { .. }, _) => {
                 self.dragging_panel = None
             }
-            LayoutMessage::ResizeColumn(index, width, panel_width) => {
-                self.column_widths = fitted_columns(self.column_widths, panel_width);
-                self.column_widths[index] = width;
+            LayoutMessage::ResizeColumn(column, width, panel_width) => {
+                self.resize_column(column, width, panel_width);
             }
-            LayoutMessage::ResizeGameplayColumn(index, width, panel_width) => {
-                let (minimums, budget) = gameplay_columns(panel_width);
-                self.gameplay_widths = fitted_widths(self.gameplay_widths, minimums, budget);
-                self.gameplay_widths[index] = width;
+            LayoutMessage::ToggleColumn(column, panel_width) => {
+                self.columns.toggle(column, panel_width);
             }
+            LayoutMessage::ColumnMenu(list, point, panel_width) => {
+                self.open_column_menu(list, point, panel_width);
+            }
+            LayoutMessage::CloseColumnMenu => {
+                if let Some(menu) = &mut self.column_menu {
+                    menu.open = false;
+                }
+            }
+            LayoutMessage::Scrolled(offset) => self.workspace_scroll = offset,
             LayoutMessage::ResizePoseFavorites(width) => self.pose_favorite_width = width,
             LayoutMessage::Page(page) => self.page = page,
             LayoutMessage::SavedPoseView(view) => self.saved_pose_view = view,
-            LayoutMessage::GameplayAnimations(gameplay) => {
-                if self.gameplay != gameplay {
-                    self.gameplay = gameplay;
+            LayoutMessage::AnimationSource(source) => {
+                if self.source != source {
+                    self.source = source;
                     self.search.clear();
                     self.refresh();
+                }
+            }
+            LayoutMessage::Cutscene(change) => {
+                let filtered = !matches!(change, CutsceneMessage::Pick(_));
+                if matches!(change, CutsceneMessage::Find(_)) {
+                    self.page = Page::Cutscenes;
+                }
+                self.cutscenes.update(change);
+                if filtered {
+                    self.refresh_cutscenes();
                 }
             }
             LayoutMessage::Search(value) => {
@@ -588,6 +788,7 @@ impl Layout {
                 };
                 self.sort = column;
                 self.refresh();
+                self.refresh_cutscenes();
             }
             LayoutMessage::SortGameplay(column) => {
                 self.gameplay_descending = if self.gameplay_sort == column {
@@ -608,10 +809,15 @@ impl Layout {
             }
             LayoutMessage::ToggleFavorite(favorite) => {
                 self.favorites.toggle(&Favorites::path()?, &favorite)?;
-                if (self.gameplay && self.gameplay_sort == GameplayColumn::Favorite)
-                    || (!self.gameplay && self.sort == SceneColumn::Favorite)
+                if (self.source == AnimationSource::Gameplay
+                    && self.gameplay_sort == GameplayColumn::Favorite)
+                    || (self.source != AnimationSource::Gameplay
+                        && self.sort == SceneColumn::Favorite)
                 {
                     self.refresh();
+                }
+                if self.sort == SceneColumn::Favorite {
+                    self.refresh_cutscenes();
                 }
             }
         }
@@ -622,7 +828,7 @@ impl Layout {
         self.workspace = workspace::decode(&p.panel_layout);
         self.dragging_panel = None;
         self.alternating_rows = p.alternating_rows;
-        self.sort = SceneColumn::ALL
+        self.sort = SceneColumn::CUTSCENE
             .into_iter()
             .find(|column| column.label() == p.animation_column)
             .unwrap_or(SceneColumn::Chapter);
@@ -632,7 +838,9 @@ impl Layout {
             .find(|column| column.label() == p.pose_column)
             .unwrap_or(PoseColumn::Name);
         self.pose_descending = p.pose_descending;
+        self.columns = ColumnChoices::decode(&p.table_columns);
         self.refresh();
+        self.refresh_cutscenes();
     }
 
     pub(super) fn record_preferences(&self, p: &mut super::settings::Preferences) {
@@ -640,6 +848,7 @@ impl Layout {
         p.animation_descending = self.descending;
         p.pose_column = self.pose_sort.label().into();
         p.pose_descending = self.pose_descending;
+        p.table_columns = self.columns.encode();
     }
 
     pub(super) fn saved_workspace(&self) -> String {
@@ -664,13 +873,23 @@ impl Layout {
         let policy = Policy::detect();
         let ui = UiContext::new(appearance, policy);
         let base = column![
-            activity_header(ui, studio, settings),
+            activity_header(
+                ui,
+                studio,
+                settings,
+                self.cutscenes
+                    .scene(self.selected)
+                    .filter(|_| studio.cutscene),
+            ),
             responsive(move |size| self.workspace(ui, studio, size)),
-            studio.keyboard_camera.then(|| camera_controls_banner(ui)),
+            (studio.keyboard_camera && !studio.cutscene).then(|| camera_controls_banner(ui)),
         ]
         .height(Fill)
         .into();
-        if self.browsing_poses() {
+        let base = self.column_menu(ui, base);
+        if studio.blender_dialog {
+            blender_dialog(base, ui)
+        } else if self.browsing_poses() {
             super::pose_menu::shell(base, ui, studio)
         } else {
             base
@@ -716,6 +935,12 @@ impl Layout {
                     vertical: workspace_scrollbar().build(),
                     horizontal: workspace_scrollbar().build(),
                 })
+                .on_scroll(|view| {
+                    let offset = view.absolute_offset();
+                    Message::Layout(LayoutMessage::Scrolled(iced::Vector::new(
+                        offset.x, offset.y,
+                    )))
+                })
                 .width(Fill)
                 .height(Fill)
                 .build(),
@@ -733,12 +958,9 @@ impl Layout {
         panel: WorkspacePanel,
         size: Size,
     ) -> pane_grid::Content<'a, Message> {
-        use WorkspacePanel::{Browser, Character, Pose, Screenshot, View};
+        use WorkspacePanel::{Browser, Pose, Screenshot, View};
         let controls_width = size.width - workspace::GRIP_WIDTH - 2. * TITLE_SIDE_PADDING;
         let controls: Element<'_, _> = match panel {
-            Character => container(character_tabs(ui, studio, controls_width))
-                .width(controls_width)
-                .into(),
             Browser => container(self.browser_tabs(ui, controls_width))
                 .width(controls_width)
                 .into(),
@@ -748,19 +970,12 @@ impl Layout {
         };
         let row_height = match panel {
             Browser => BROWSER_TAB_HEIGHT,
-            Character => 30.,
             _ => 28.,
         };
         let title = panel_title(ui, controls, row_height);
-        let title = if panel == Character {
-            title.style(move |theme| character_tab_track(ui, theme))
-        } else {
-            title
-        };
 
         let width = size.width - 2. * PANEL_PADDING;
         let body = match panel {
-            Character => self.identity(ui, studio, width),
             Browser => self.browser(ui, studio, width),
             View => view_panel(ui, studio),
             Pose => pose_panel(ui, studio, width),
@@ -774,6 +989,10 @@ impl Layout {
             .width(Fill)
             .height(Fill)
             .clip(true);
+        let body = match cutscenes::panel_gap(panel).filter(|_| studio.cutscene) {
+            Some(reason) => cutscenes::unavailable(ui, body.into(), reason),
+            None => body.into(),
+        };
         pane_grid::Content::new(body)
             .title_bar(title)
             .style(move |theme| ui.appearance.tokens(theme).panel(false))
@@ -853,18 +1072,22 @@ impl Layout {
     fn browser_tabs(&self, ui: UiContext, width: f32) -> Element<'static, Message> {
         Row::with_children(
             [
-                (Page::Animations, "Animations"),
-                (Page::SavedPoses, "Saved Poses"),
-                (Page::PoseEditor, "Pose Editor"),
-                (Page::LightingEditor, "Lighting Editor"),
+                (Page::Animations, "Animations", 21),
+                (Page::Cutscenes, "Cutscenes", 19),
+                (Page::SavedPoses, "Saved Poses", 13),
+                (Page::PoseEditor, "Pose Editor", 13),
+                (Page::LightingEditor, "Lighting Editor", 16),
             ]
-            .map(|(page, label)| {
+            .map(|(page, label, share)| {
                 material_tab(
                     ui,
                     Message::Layout(LayoutMessage::Page(page)),
                     label,
                     self.page == page,
-                    if width < 522. {
+                    // Two-word names wrap in a narrow panel, so one-word names get more room.
+                    if width < 440. {
+                        Length::FillPortion(share)
+                    } else if width < 654. {
                         Fill
                     } else {
                         Length::Fixed(126.)
@@ -872,7 +1095,7 @@ impl Layout {
                 )
             }),
         )
-        .spacing(6)
+        .spacing(if width < 440. { 1 } else { 6 })
         .into()
     }
 
@@ -882,12 +1105,51 @@ impl Layout {
         studio: &'a Studio,
         width: f32,
     ) -> Element<'a, Message> {
-        match self.page {
+        let tool = self.tool(ui, studio, width);
+        if !studio.cutscene {
+            return tool;
+        }
+        // The scene's timeline takes the place of the clip timeline, whichever tool is open.
+        column![container(tool).height(Fill), transport(ui, studio)]
+            .spacing(6)
+            .into()
+    }
+
+    fn tool<'a>(&'a self, ui: UiContext, studio: &'a Studio, width: f32) -> Element<'a, Message> {
+        let tool = match self.page {
             Page::Animations => self.animations(ui, studio, width),
+            // The list covers every character, so it takes the character controls' place.
+            Page::Cutscenes => return self.cutscene_page(ui, studio, width),
             Page::SavedPoses => saved_poses(ui, studio, self, width),
             Page::PoseEditor => pose_editor(ui, studio),
             Page::LightingEditor => lighting_editor(ui, studio, width),
-        }
+        };
+        let track_width = width - 2.;
+        let (tabs, character) = if studio.cutscene {
+            (self.cast_tabs(ui, track_width), self.cast_member(ui))
+        } else {
+            (
+                character_tabs(ui, studio, track_width),
+                self.identity(ui, studio, track_width - 2. * CHARACTER_CARD_PADDING),
+            )
+        };
+        let tool = container(tool).width(Fill).height(Fill).clip(true);
+        let tool = match self.tool_gap().filter(|_| studio.cutscene) {
+            Some(reason) => cutscenes::unavailable(ui, tool.into(), reason),
+            None => tool.into(),
+        };
+        let character = container(column![
+            container(tabs)
+                .width(Fill)
+                .style(move |theme| character_tab_track(ui, theme)),
+            container(character)
+                .padding(CHARACTER_CARD_PADDING)
+                .height(CHARACTER_CONTROLS_HEIGHT + 2. * CHARACTER_CARD_PADDING),
+        ])
+        .padding(1)
+        .width(Fill)
+        .style(move |theme| ui.appearance.tokens(theme).card(false));
+        column![character, tool].spacing(8).into()
     }
 
     fn animations<'a>(
@@ -898,29 +1160,46 @@ impl Layout {
     ) -> Element<'a, Message> {
         let source = ui
             .segmented()
-            .labels(["Cutscenes", "Gameplay"])
-            .selected(usize::from(self.gameplay))
-            .width(176)
+            .labels(["Character Clips", "Gameplay"])
+            .selected(self.source as usize)
+            .width(if width < 496. {
+                Fill
+            } else {
+                Length::Fixed(230.)
+            })
             .feedback(false)
-            .on_select(|index| Message::Layout(LayoutMessage::GameplayAnimations(index == 1)))
+            .on_select(|index| {
+                Message::Layout(LayoutMessage::AnimationSource(match index {
+                    0 => AnimationSource::Character,
+                    _ => AnimationSource::Gameplay,
+                }))
+            })
             .build();
-        let placeholder = if self.gameplay {
+        let placeholder = if self.source == AnimationSource::Gameplay {
             "Search gameplay"
         } else {
-            "Search cutscenes"
+            "Search clips"
         };
         let search = ui
             .text_input(placeholder, &self.search)
             .width(Fill)
             .on_input(|value| Message::Layout(LayoutMessage::Search(value)))
             .build();
-        let table = if self.gameplay {
+        let table = if self.source == AnimationSource::Gameplay {
             self.gameplay_table(ui, studio, width)
         } else {
-            self.cutscene_table(ui, studio, width)
+            self.clip_table(ui, studio, width)
         };
-        let filters = row![source, search].spacing(6).align_y(iced::Center);
-        self.animation_transport(ui, studio, column![filters, table].spacing(6))
+        let filters: Element<'_, Message> = if width < 496. {
+            column![source, search].spacing(6).into()
+        } else {
+            row![source, search].spacing(6).align_y(iced::Center).into()
+        };
+        let content = column![filters, table].spacing(6);
+        if studio.cutscene {
+            return content.into();
+        }
+        self.animation_transport(ui, studio, content)
     }
 
     fn gameplay_table<'a>(
@@ -929,25 +1208,12 @@ impl Layout {
         studio: &'a Studio,
         panel_width: f32,
     ) -> Element<'a, Message> {
-        let (minimums, budget) = gameplay_columns(panel_width);
-        let widths = fitted_widths(self.gameplay_widths, minimums, budget);
-        let header = animation_header(
+        let columns = self.gameplay_columns(panel_width);
+        let header = columns.header(
             ui,
-            GameplayColumn::ALL.map(|column| {
-                let resize = match column {
-                    GameplayColumn::Name => Some((0, false)),
-                    GameplayColumn::Group => Some((1, false)),
-                    GameplayColumn::Description => None,
-                    GameplayColumn::Favorite => Some((2, true)),
-                };
-                (column.label(), resize, column == self.gameplay_sort)
-            }),
-            widths,
-            minimums,
-            budget,
+            TableColumn::Gameplay(self.gameplay_sort),
             self.gameplay_descending,
-            move |index, width| LayoutMessage::ResizeGameplayColumn(index, width, panel_width),
-            |index| LayoutMessage::SortGameplay(GameplayColumn::ALL[index]),
+            panel_width,
         );
         let rows = VirtualList::new(
             ui.appearance,
@@ -956,21 +1222,24 @@ impl Layout {
             move |index| {
                 let clip = self.gameplay_clips[self.visible[index]];
                 let (group, name) = gameplay_cells(clip);
-                let cells = row![
-                    container(list_text(name))
-                        .width(widths[0])
-                        .padding([0, 4])
-                        .clip(true),
-                    container(list_text(group))
-                        .width(widths[1])
-                        .padding([0, 4])
-                        .clip(true),
-                    container(list_text(gameplay_description(group, name)))
-                        .width(Fill)
-                        .padding([0, 4])
-                        .clip(true),
-                    favorite_button(ui, &self.favorites, Favorite::Animation(clip), widths[2]),
-                ]
+                let cells = Row::with_children(columns.columns.iter().enumerate().map(
+                    |(index, &(column, _))| match column {
+                        TableColumn::Gameplay(GameplayColumn::Name) => columns.cell(index, name),
+                        TableColumn::Gameplay(GameplayColumn::Group) => columns.cell(index, group),
+                        TableColumn::Gameplay(GameplayColumn::Description) => {
+                            columns.cell(index, gameplay_description(group, name))
+                        }
+                        TableColumn::Gameplay(GameplayColumn::Length) => {
+                            columns.cell(index, gameplay_length(clip))
+                        }
+                        _ => favorite_button(
+                            ui,
+                            &self.favorites,
+                            Favorite::Animation(clip),
+                            columns.widths[3],
+                        ),
+                    },
+                ))
                 .width(Fill)
                 .align_y(iced::Center)
                 .spacing(4);
@@ -1000,40 +1269,18 @@ impl Layout {
             .into()
     }
 
-    fn cutscene_table<'a>(
+    fn clip_table<'a>(
         &'a self,
         ui: UiContext,
         studio: &'a Studio,
         panel_width: f32,
     ) -> Element<'a, Message> {
-        // Reserve room for the rightmost text column, table padding, and the list rail.
-        let (min_widths, budget) = column_budget(panel_width);
-        let widths = fitted_columns(self.column_widths, panel_width);
-        let width_index = |index| match SceneColumn::ALL[index] {
-            SceneColumn::Description => None,
-            SceneColumn::Favorite => Some(3),
-            _ => Some(index),
-        };
-        let width =
-            move |index| width_index(index).map_or(Fill, |slot| Length::Fixed(widths[slot]));
-        let header = animation_header(
+        let columns = self.clip_columns(panel_width);
+        let header = columns.header(
             ui,
-            SceneColumn::ALL.map(|column| {
-                let resize = match column {
-                    SceneColumn::Chapter => Some((0, false)),
-                    SceneColumn::Name => Some((1, false)),
-                    SceneColumn::Region => Some((2, false)),
-                    SceneColumn::Description => None,
-                    SceneColumn::Favorite => Some((3, true)),
-                };
-                (column.label(), resize, column == self.sort)
-            }),
-            widths,
-            min_widths,
-            budget,
+            TableColumn::Clip(self.sort),
             self.descending,
-            move |index, width| LayoutMessage::ResizeColumn(index, width, panel_width),
-            |index| LayoutMessage::Sort(SceneColumn::ALL[index]),
+            panel_width,
         );
         let items = VirtualList::new(
             ui.appearance,
@@ -1041,39 +1288,38 @@ impl Layout {
             self.list_revision,
             move |index| {
                 let scene = &self.scenes[self.visible[index]];
-                let cells = Row::with_children(SceneColumn::TEXT.into_iter().enumerate().map(
-                    |(index, column)| {
-                        container(list_text(scene.cell(column)))
-                            .width(width(index))
-                            .padding([0, 4])
-                            .clip(true)
-                            .into()
+                let cells = Row::with_children(columns.columns.iter().enumerate().map(
+                    |(index, &(column, _))| match column {
+                        TableColumn::Clip(column) if column != SceneColumn::Favorite => {
+                            columns.cell(index, scene.cell(column))
+                        }
+                        _ => favorite_button(
+                            ui,
+                            &self.favorites,
+                            Favorite::Animation(scene.name),
+                            columns.widths[4],
+                        ),
                     },
-                ))
-                .push(favorite_button(
-                    ui,
-                    &self.favorites,
-                    Favorite::Animation(scene.name),
-                    widths[3],
                 ))
                 .align_y(iced::Alignment::Center)
                 .width(Fill)
                 .spacing(4);
+                let action = (studio.installed && !studio.paused && !studio.busy())
+                    .then_some(Message::Action(Action::SelectScene(scene.name)));
                 striped_row(
                     ui,
                     cells,
                     index,
                     self.alternating_rows,
                     self.selected == scene.name,
-                    (studio.installed && !studio.paused && !studio.busy())
-                        .then_some(Message::Action(Action::SelectScene(scene.name))),
+                    action,
                 )
             },
         )
         .row_height(ROW_HEIGHT)
         .build();
         let results: Element<'_, _> = if self.visible.is_empty() {
-            container(text("No matching cutscenes.")).padding(10).into()
+            container(text("No matching clips.")).padding(10).into()
         } else {
             items
         };
@@ -1089,44 +1335,8 @@ impl Layout {
         studio: &'a Studio,
         mut content: Column<'a, Message>,
     ) -> Element<'a, Message> {
-        let busy = studio.busy();
-        let timeline = studio.active && studio.duration > 0 && !busy;
-        let position = studio.displayed_position();
-        let slider = Slider::new(0..=studio.duration.max(1), position, Message::Seek)
-            .with_appearance(ui.appearance)
-            .on_release(Message::SeekDone)
-            .width(Fill)
-            .enabled(timeline);
-        let time = format!(
-            "{:.3} / {:.3} s",
-            position as f64 / 1000.,
-            studio.duration as f64 / 1000.
-        );
-        let transport = row![
-            text(time).size(13).width(Fill),
-            icon_button(
-                ui,
-                if studio.playing { "Pause" } else { "Play" },
-                if studio.playing {
-                    include_bytes!("icons/pause.svg")
-                } else {
-                    include_bytes!("icons/play_arrow.svg")
-                },
-                Action::PlayPause,
-                timeline,
-                ButtonTone::Important
-            ),
-            action_button(ui, "−", Action::Step(false), timeline),
-            action_button(ui, "+", Action::Step(true), timeline),
-            text("Step (s)").size(13),
-            ui.text_input("0.2", &studio.step)
-                .width(62)
-                .on_input(|value| Message::Action(Action::StepSize(value)))
-                .build(),
-        ]
-        .spacing(8)
-        .align_y(iced::Alignment::Center);
-        content = content.push(transport).push(slider);
+        let timeline = studio.active && studio.duration > 0 && !studio.busy();
+        content = content.push(transport(ui, studio));
         if !studio.jumps.is_empty() && studio.duration > 0 {
             let mut markers = Row::new().height(9).width(Fill);
             let mut previous = 0;
@@ -1152,30 +1362,64 @@ impl Layout {
                 markers.push(iced::widget::space().width(Length::FillPortion(1000 - previous))),
             );
         }
-        let mut modes = row![check(
-            ui,
-            "Full Scene (include gaps)",
-            studio.full_scene,
-            timeline && studio.is_scene,
-            Action::FullScene
-        )]
-        .spacing(10);
-        if let Some(original) = studio.original {
-            modes = modes.push(
-                text(format!(
-                    "Original cutscene time {:.3} s{}",
-                    original as f64 / 1000.,
-                    if studio.in_shot {
-                        ""
-                    } else {
-                        " · Character absent"
-                    }
-                ))
-                .size(13),
-            );
+        if SHOW_INCLUDE_GAPS {
+            content = content.push(check(
+                ui,
+                "Include gaps",
+                studio.full_scene,
+                timeline && studio.is_scene,
+                Action::FullScene,
+            ));
         }
-        content.push(modes).height(Fill).into()
+        content.height(Fill).into()
     }
+}
+
+fn transport(ui: UiContext, studio: &Studio) -> Column<'_, Message> {
+    let busy = studio.busy();
+    let timeline = (studio.active || studio.cutscene) && studio.duration > 0 && !busy;
+    let position = studio.displayed_position();
+    let slider = Slider::new(0..=studio.duration.max(1), position, Message::Seek)
+        .with_appearance(ui.appearance)
+        .on_release(Message::SeekDone)
+        .width(Fill)
+        .enabled(timeline);
+    let mut time = format!(
+        "{:.3} / {:.3} s",
+        position as f64 / 1000.,
+        studio.duration as f64 / 1000.
+    );
+    if let Some(original) = studio.original {
+        time += &format!(" · {:.3} s in cutscene", original as f64 / 1000.);
+        if !studio.in_shot {
+            time += " · Character absent";
+        }
+    }
+    let controls = row![
+        text(time).size(13).width(Fill),
+        icon_button(
+            ui,
+            if studio.playing { "Pause" } else { "Play" },
+            if studio.playing {
+                include_bytes!("icons/pause.svg")
+            } else {
+                include_bytes!("icons/play_arrow.svg")
+            },
+            Action::PlayPause,
+            timeline,
+            ButtonTone::Important
+        ),
+        action_button(ui, "−", Action::Step(false), timeline),
+        action_button(ui, "+", Action::Step(true), timeline),
+        text("Step (s)").size(13),
+        ui.text_input("0.2", &studio.step)
+            .width(62)
+            .on_input(|value| Message::Action(Action::StepSize(value)))
+            .build(),
+    ]
+    .spacing(8)
+    .align_y(iced::Alignment::Center);
+    column![controls, slider].spacing(6)
 }
 
 fn panel_title(
@@ -1557,12 +1801,16 @@ fn tab_track(ui: UiContext, theme: &iced::Theme) -> container::Style {
         .container_style(tokens.surface())
 }
 
+/// Follows the rounded top of the card it sits in.
 fn character_tab_track(ui: UiContext, theme: &iced::Theme) -> container::Style {
     let mut track = tab_track(ui, theme);
-    let mut border = ui.appearance.tokens(theme).panel(false).border;
-    border.radius.bottom_left = 0.;
-    border.radius.bottom_right = 0.;
-    track.border = border;
+    let radius = ui.appearance.tokens(theme).card(false).border.radius;
+    track.border.radius = iced::border::Radius {
+        top_left: (radius.top_left - 1.).max(0.),
+        top_right: (radius.top_right - 1.).max(0.),
+        bottom_left: 0.,
+        bottom_right: 0.,
+    };
     track
 }
 
@@ -2652,7 +2900,6 @@ fn screenshot_panel(ui: UiContext, studio: &Studio, height: f32) -> Element<'_, 
             },
         ),
     );
-    let lighting = field("Lighting", lighting_choice(ui, studio, enabled));
     let upscale = field(
         "Upscale",
         choice(
@@ -2704,12 +2951,11 @@ fn screenshot_panel(ui: UiContext, studio: &Studio, height: f32) -> Element<'_, 
         .build(),
     );
     let controls = if single_column {
-        column![capture, lighting, upscale, quality, resolution]
+        column![capture, upscale, quality, resolution]
     } else {
         column![
-            row![capture, lighting].spacing(8),
-            row![upscale, quality].spacing(8),
-            row![resolution, iced::widget::space().width(Fill)].spacing(8),
+            row![capture, upscale].spacing(8),
+            row![quality, resolution].spacing(8),
         ]
     };
     let blender = if studio.blender_executable().is_some() {
@@ -2720,8 +2966,8 @@ fn screenshot_panel(ui: UiContext, studio: &Studio, height: f32) -> Element<'_, 
             } else {
                 "Render in Blender"
             },
-            Action::BlenderPortrait,
-            !studio.blender_working && studio.active && studio.in_shot && enabled,
+            Action::OpenBlenderDialog,
+            studio.can_export_blender(),
         )
     } else {
         action_button(
@@ -2778,6 +3024,36 @@ fn screenshot_panel(ui: UiContext, studio: &Studio, height: f32) -> Element<'_, 
         )
         .spacing(6)
         .into()
+}
+
+fn blender_dialog(base: Element<'_, Message>, ui: UiContext) -> Element<'_, Message> {
+    use crate::blender::Output;
+
+    let close = Message::Action(Action::CloseBlenderDialog);
+    let card = Panel::new(
+        ui.appearance,
+        column![
+            text("Render in Blender").size(18),
+            ui.button("Render Screenshot (.png)")
+                .tone(ButtonTone::Important)
+                .width(Fill)
+                .on_press(Message::Action(Action::BlenderPortrait(Output::Screenshot)))
+                .build(),
+            ui.button("Save Scene (.blend)")
+                .width(Fill)
+                .on_press(Message::Action(Action::BlenderPortrait(Output::Scene)))
+                .build(),
+            container(ui.button("Cancel").on_press(close.clone()).build()).align_right(Fill),
+        ]
+        .spacing(12),
+    )
+    .width(300)
+    .padding(12);
+    Dialog::new(base, card)
+        .max_width(300.)
+        .on_dismiss(close.clone())
+        .commands(DialogCommands::new().cancel_action(close))
+        .build()
 }
 
 fn list_text<'a>(value: impl iced::widget::text::IntoFragment<'a>) -> iced::widget::Text<'a> {
@@ -2870,117 +3146,9 @@ fn icon_button(
         .build()
 }
 
-fn animation_header<const N: usize, const M: usize>(
-    ui: UiContext,
-    columns: [(&'static str, Option<(usize, bool)>, bool); N],
-    widths: [f32; M],
-    minimums: [f32; M],
-    budget: f32,
-    descending: bool,
-    resize: impl Fn(usize, f32) -> LayoutMessage + Copy + 'static,
-    sort: impl Fn(usize) -> LayoutMessage + 'static,
-) -> Element<'static, Message> {
-    let total = widths.iter().sum::<f32>();
-    let header = Row::with_children(columns.map(|(name, divider, sorted)| {
-        let indicator = match (sorted, descending) {
-            (true, true) => " ▾",
-            (true, false) => " ▴",
-            _ => "",
-        };
-        let label = container(list_text(format!("{name}{indicator}")))
-            .width(Fill)
-            .padding([2, 4])
-            .clip(true);
-        let Some((slot, leading)) = divider else {
-            return label.into();
-        };
-        let divider = ColumnResize::new(ui.appearance, widths[slot])
-            .leading(leading)
-            .limits(
-                minimums[slot],
-                (budget - total + widths[slot]).max(minimums[slot]),
-            )
-            .on_resize(move |value| Message::Layout(resize(slot, value)))
-            .build();
-        let cells = if leading {
-            row![divider, label]
-        } else {
-            row![label, divider]
-        };
-        cells.width(widths[slot]).align_y(iced::Center).into()
-    }))
-    .width(Fill)
-    .height(26)
-    .align_y(iced::Center)
-    .spacing(4)
-    .padding(iced::Padding {
-        left: 6.,
-        right: 22.,
-        ..Default::default()
-    });
-
-    TableHeader::new(ui.appearance, header)
-        .columns(columns.map(|(_, divider, _)| match divider {
-            Some((_, true)) => HeaderResize::Leading(6.),
-            Some((_, false)) => HeaderResize::Trailing(6.),
-            None => HeaderResize::None,
-        }))
-        .on_sort(move |index| Message::Layout(sort(index)))
-        .build()
-}
-
-fn column_budget(width: f32) -> ([f32; 4], f32) {
-    let minimum_total: f32 = COLUMN_MINIMUMS.iter().sum();
-    let reserve = (width - minimum_total).clamp(92., 184.);
-    let budget = (width - reserve).max(0.);
-    let scale = (budget / minimum_total).min(1.);
-    (COLUMN_MINIMUMS.map(|minimum| minimum * scale), budget)
-}
-
-fn fitted_columns(preferred: [f32; 4], width: f32) -> [f32; 4] {
-    let (minimums, budget) = column_budget(width);
-    fitted_widths(preferred, minimums, budget)
-}
-
-fn gameplay_columns(width: f32) -> ([f32; 3], f32) {
-    // Leave room for Description, table padding, and the list rail.
-    let budget = (width - 110.).max(0.);
-    let minimum_total = GAMEPLAY_MINIMUMS.iter().sum::<f32>();
-    let scale = (budget / minimum_total).min(1.);
-    (GAMEPLAY_MINIMUMS.map(|minimum| minimum * scale), budget)
-}
-
-fn fitted_widths<const N: usize>(preferred: [f32; N], minimums: [f32; N], budget: f32) -> [f32; N] {
-    let preferred = std::array::from_fn::<_, N, _>(|index| preferred[index].max(minimums[index]));
-    let extra: f32 = preferred.iter().zip(minimums).map(|(w, min)| w - min).sum();
-    let available = (budget - minimums.iter().sum::<f32>()).max(0.);
-    let scale = if extra > available {
-        available / extra
-    } else {
-        1.
-    };
-    std::array::from_fn(|index| minimums[index] + (preferred[index] - minimums[index]) * scale)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn character_track_has_rounded_top_corners_and_panel_border() {
-        let theme = super::super::STUDIO_THEME;
-        let ui = UiContext::new(
-            Appearance::fixed(iced::Font::DEFAULT, palette::from_theme(&theme)),
-            Policy::DISABLED,
-        );
-        let track = character_tab_track(ui, &theme);
-        let outline = ui.appearance.tokens(&theme).panel(false).border;
-        assert_eq!(track.background, tab_track(ui, &theme).background);
-        assert_eq!(track.border.color, outline.color);
-        assert!(track.border.width > 0.);
-        assert!(track.border.radius.top_left > 0.);
-        assert_eq!(track.border.radius.top_left, track.border.radius.top_right);
-    }
 
     #[test]
     fn panel_grip_snaps_and_the_new_divider_resizes() {
@@ -2999,7 +3167,6 @@ mod tests {
         };
         let browser = id(default, WorkspacePanel::Browser);
         let view = id(default, WorkspacePanel::View);
-        let character = id(default, WorkspacePanel::Character);
         let initial = regions(default);
         let target = initial[&browser];
         let from = Point::new(20., initial[&view].y + 18.);
@@ -3017,12 +3184,6 @@ mod tests {
                     pane_regions[&pane].width - workspace::GRIP_WIDTH - 2. * TITLE_SIDE_PADDING;
                 let controls = match panel {
                     WorkspacePanel::View => panel_heading("View", width),
-                    WorkspacePanel::Character => {
-                        let tab = button("Character tab")
-                            .height(28)
-                            .on_press(Message::Action(Action::SelectCharacterTab(1)));
-                        container(tab).width(width).into()
-                    }
                     WorkspacePanel::Browser => container(layout.browser_tabs(ui, width))
                         .width(width)
                         .into(),
@@ -3071,19 +3232,6 @@ mod tests {
             messages
         };
 
-        let tab = Point::new(60., initial[&character].y + 18.);
-        let click = gesture(&layout, default, tab, tab);
-        assert!(matches!(
-            click.as_slice(),
-            [Message::Action(Action::SelectCharacterTab(1))]
-        ));
-        let character_grip = Point::new(20., tab.y);
-        let drag = gesture(&layout, default, character_grip, to);
-        assert!(drag.iter().any(|message| matches!(
-            message,
-            Message::Layout(LayoutMessage::DragPanel(pane_grid::DragEvent::Picked { pane }, ..)) if *pane == character
-        )));
-
         let browser_tab = Point::new(60., target.y + 24.);
         let click = gesture(&layout, default, browser_tab, browser_tab);
         assert!(matches!(
@@ -3116,7 +3264,7 @@ mod tests {
         }
         let grid = layout.workspace.as_ref().unwrap();
         let snapped = regions(grid);
-        assert_eq!(grid.len(), 5);
+        assert_eq!(grid.len(), 4);
         assert_eq!(snapped[&browser].y, snapped[&view].y);
         assert_eq!(
             snapped[&browser].x + snapped[&browser].width + workspace::GAP,
@@ -3163,6 +3311,49 @@ mod tests {
     }
 
     #[test]
+    fn full_cutscenes_ignore_character_filter_and_share_scene_metadata_and_favorites() {
+        let mut layout = Layout::new();
+        layout.set_character("NO_CLIPS");
+        assert!(layout.visible.is_empty());
+        let count = include_str!("../data/scene-details.tsv")
+            .lines()
+            .skip(1)
+            .count();
+        assert_eq!(layout.cutscenes.visible.len(), count);
+        let first = |layout: &Layout| layout.cutscenes.scenes[layout.cutscenes.visible[0]].name;
+        layout
+            .update(LayoutMessage::Cutscene(CutsceneMessage::Search(
+                "CoStA 6 Fashion EV_CORLE_0500".into(),
+            )))
+            .unwrap();
+        assert_eq!(layout.cutscenes.visible.len(), 1);
+        let scene = &layout.cutscenes.scenes[layout.cutscenes.visible[0]];
+        assert_eq!(scene.region, "Costa del Sol / Corel");
+        assert_eq!(scene.chapter, 6);
+        assert_eq!(scene.title(), "Costa del Amor Fashion Show");
+        let id = scene.name;
+        layout
+            .update(LayoutMessage::Cutscene(CutsceneMessage::Search(
+                String::new(),
+            )))
+            .unwrap();
+        layout.favorites = Favorites::default();
+        layout
+            .favorites
+            .0
+            .entry("animations".into())
+            .or_default()
+            .insert(id.to_owned());
+        layout
+            .update(LayoutMessage::Sort(SceneColumn::Favorite))
+            .unwrap();
+        assert_eq!(first(&layout), id);
+        layout.set_character("PC0002");
+        assert_eq!(layout.cutscenes.visible.len(), count);
+        assert_eq!(layout.scenes[layout.visible[0]].name, id);
+    }
+
+    #[test]
     fn gameplay_descriptions_use_group_context_and_skip_ambiguous_abilities() {
         let mut layout = Layout::new();
         layout.gameplay_clips = vec![
@@ -3181,7 +3372,7 @@ mod tests {
         );
         assert_eq!(gameplay_description("Battle00", "B_Ability01_0"), "");
         layout
-            .update(LayoutMessage::GameplayAnimations(true))
+            .update(LayoutMessage::AnimationSource(AnimationSource::Gameplay))
             .unwrap();
         layout
             .update(LayoutMessage::SortGameplay(GameplayColumn::Description))
@@ -3210,7 +3401,7 @@ mod tests {
             .insert(layout.gameplay_clips[2].into());
 
         layout
-            .update(LayoutMessage::GameplayAnimations(true))
+            .update(LayoutMessage::AnimationSource(AnimationSource::Gameplay))
             .unwrap();
         assert_eq!(layout.visible, [1, 0, 2]);
         layout
@@ -3230,26 +3421,55 @@ mod tests {
     }
 
     #[test]
-    fn column_widths_keep_space_for_description_in_a_narrow_panel() {
-        let compact = fitted_columns([76., 119., 126., FAVORITE_WIDTH], 300.);
-        assert!(compact.iter().sum::<f32>() <= 208.01);
-        let widths = fitted_columns([100., 300., 270., 160.], 580.);
-        assert!(widths.iter().sum::<f32>() <= 396.01);
+    fn lengths_are_shown_and_sorted_with_unknown_ones_last() {
+        let mut layout = Layout::new();
+        let scene = |scenes: &[Scene], id: &str| {
+            let scene = scenes.iter().find(|scene| scene.name == id).unwrap();
+            (scene.seconds, scene.length.clone())
+        };
+        assert_eq!(
+            scene(&layout.cutscenes.scenes, "EV_MIDGR_6170"),
+            (Some(179.233), "2:59".into())
+        );
         assert!(
-            widths
+            layout
+                .cutscenes
+                .scenes
                 .iter()
-                .zip(COLUMN_MINIMUMS)
-                .all(|(width, min)| *width >= min)
+                .all(|scene| scene.seconds.is_some())
+        );
+        // A character's clip lasts only while they are on screen.
+        let (seconds, text) = scene(&layout.scenes, "EV_CORLE_0500");
+        assert!(seconds.is_some_and(|seconds| seconds > 0. && seconds <= 50.1));
+        assert!(text.ends_with(" s"));
+
+        for _ in 0..2 {
+            layout
+                .update(LayoutMessage::Sort(SceneColumn::Length))
+                .unwrap();
+            let sorted: Vec<_> = layout
+                .visible
+                .iter()
+                .map(|&index| layout.scenes[index].seconds)
+                .collect();
+            let known = sorted.iter().take_while(|length| length.is_some()).count();
+            assert!(sorted[known..].iter().all(Option::is_none));
+            assert!(
+                sorted[..known]
+                    .is_sorted_by(|a, b| { if layout.descending { a >= b } else { a <= b } })
+            );
+        }
+
+        assert!(
+            include_str!("../data/gameplay-clips.txt")
+                .lines()
+                .all(|clip| gameplay_frames(clip).is_some())
         );
         assert_eq!(
-            fitted_columns([76., 158., 174., 120.], 1180.),
-            [76., 158., 174., 120.]
+            gameplay_length("PC0000_Cloud/Battle00/B_AAttack01_0"),
+            "0.2 s"
         );
-        assert!(
-            character_scenes("PC0002")
-                .iter()
-                .any(|scene| scene.name == "EV_CORLE_0500")
-        );
+        assert_eq!(gameplay_length("missing"), "");
     }
 }
 
@@ -3316,6 +3536,7 @@ fn activity_header<'a>(
     ui: UiContext,
     studio: &'a Studio,
     settings: &'a super::settings::Controls,
+    scene: Option<&Scene>,
 ) -> Element<'a, Message> {
     let status = studio.activity();
     let track: Element<'_, Message> = if status.is_some() {
@@ -3350,8 +3571,10 @@ fn activity_header<'a>(
     } else {
         iced::widget::space().height(4).into()
     };
-    let preview_toggle = ui
-        .button(if studio.paused {
+    let preview_toggle = if studio.cutscene {
+        action_button(ui, "End Cutscene", Action::ReleaseCutscene, !studio.busy())
+    } else {
+        ui.button(if studio.paused {
             "Resume rePoser"
         } else {
             "Pause rePoser"
@@ -3363,9 +3586,15 @@ fn activity_header<'a>(
         })
         .enabled(!studio.busy_except_pose_updates() && (studio.paused || studio.active))
         .on_press(Message::ToggleStudioPause)
-        .build();
+        .build()
+    };
     let status = row![
-        container(text(status.unwrap_or(&studio.notice)).size(13)).width(Fill),
+        column![
+            scene.map(cutscenes::scene_heading),
+            text(status.unwrap_or(&studio.notice)).size(13),
+        ]
+        .spacing(2)
+        .width(Fill),
         preview_toggle,
         settings.button(ui),
     ]

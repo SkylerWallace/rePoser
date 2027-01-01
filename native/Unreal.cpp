@@ -197,6 +197,312 @@ void resolve() {
 std::uint32_t gameThread() { return threadId ? *threadId : 0; }
 bool canInvoke() { return GetCurrentThreadId() == gameThread() && !*collecting && !*savingPackage; }
 
+// The three orphan maps still ship with their own asset actors and packs.
+// Extend only the current bank's lookup view, keeping its cooked data intact.
+int supplementScene(Address table, Name scene, Name bank, Name location, bool remove, Address base) {
+    struct Entry { Name id; int index, next, bucket; };
+    struct Index {
+        Array entries;
+        std::byte allocation[20];
+        int freeCount;
+        int* buckets;
+        int size;
+    };
+    static_assert(sizeof(Entry) == 20 && offsetof(Index, buckets) == 40);
+    struct View {
+        Address owner{}, originalIndex{}, originalRows{};
+        Name key{};
+        Index index{};
+        Array rows{};
+        std::vector<Entry> entries;
+        std::vector<std::byte> storage;
+        int head{};
+    };
+    static View view;
+    const auto id = name(scene);
+    if (!remove && (!location.index || fullName(table).find("/Field/" + name(bank) +
+        "/CutSceneList.CutSceneList") == std::string::npos)) return -1;
+    const auto source = read<Address>(table, 0x58);
+    if (!source) return -2;
+    const auto data = source + 0x58;
+    const auto index = read<Address>(data, 8);
+    const auto rows = read<Address>(data, 16);
+    if (remove) {
+        if (view.owner != data || !equal(view.key,scene) ||
+            index != reinterpret_cast<Address>(&view.index) || rows != reinterpret_cast<Address>(&view.rows)) return -3;
+        write(data+8,view.originalIndex);
+        write(data+16,view.originalRows);
+        view.owner = nullptr;
+        return 1;
+    }
+    if (view.owner || !index || !rows) return -4;
+    auto resolve = [](Address slot) {
+        const auto value = read<std::intptr_t>(slot);
+        return value & 1 ? slot + (value >> 1) : reinterpret_cast<Address>(value);
+    };
+    const int count = read<int>(index,8);
+    if (count < 2 || count > 512 || read<int>(index,36) || read<int>(rows,8) != count) return -5;
+    const auto first = resolve(rows);
+    const auto pairs = resolve(index);
+    if (!first || !pairs) return -6;
+    auto lookup = [base](Name key) {
+        alignas(16) std::array<std::byte,32> result{};
+        reinterpret_cast<void(*)(void*,Name)>(base + 0xfac814)(result.data(),key);
+        return read<Address>(result.data(),8);
+    };
+    constexpr int stride = 584;
+    view.entries.resize(count+1);
+    std::memcpy(view.entries.data(), pairs, count*sizeof(Entry));
+    for (int i=0; i<count; ++i) {
+        auto& entry = view.entries[i];
+        if (entry.index < 0 || entry.index >= count || !entry.id.index) return -7;
+        if (entry.index == 1 && lookup(entry.id) != first+stride)
+            throw std::runtime_error("Unsupported cutscene row stride " +
+                std::to_string(reinterpret_cast<intptr_t>(lookup(entry.id))-reinterpret_cast<intptr_t>(first)));
+        entry.next = i-1;
+        entry.bucket = 0;
+    }
+    view.entries[count] = {scene,count,count-1,0};
+    view.head = count;
+    view.index.entries = {view.entries.data(),count+1,count+1};
+    view.index.buckets = &view.head;
+    view.index.size = 1;
+    view.storage.assign((count+1)*stride,std::byte{});
+    const auto copy = view.storage.data();
+    std::memcpy(copy,first,count*stride);
+    // Frozen arrays and strings encode pointers relative to each field.
+    for (int i=0; i<count; ++i) {
+        for (int j=0; j<368; j+=16) {
+            const int offset = i*stride+j;
+            if (read<intptr_t>(first,offset)&1) write(copy+offset,resolve(first+offset));
+        }
+    }
+    const auto row = copy+count*stride;
+    write(row+368,location);
+    const char* suffixes[] = {"_Asset","_Sound__Pack","_Voice__Pack","_Effect__Pack","_Body__Pack",
+        "_Facial__Pack","_Extra__Pack","_IDTable__Pack","_Movie__Pack"};
+    for (int j=0;j<9;++j) write(row+416+8*j,makeName(widen(id+suffixes[j])));
+    write(row+488,bank);
+    write(row+500,15000.f);
+    view.rows = {copy,count+1,count+1};
+    view.key = scene;
+    view.owner = data;
+    view.originalRows = rows;
+    view.originalIndex = index;
+    write(data+16,&view.rows);
+    write(data+8,&view.index);
+    if (lookup(scene) == row) return 1;
+    write(data+8,index);
+    write(data+16,rows);
+    view.owner = nullptr;
+    return -8;
+}
+
+int cinematic(Name scene, std::string_view action, Address table, Name region, int ticket, Name& original, Name location) {
+    const auto base = reinterpret_cast<Address>(GetModuleHandleW(nullptr));
+    const auto header = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + read<DWORD>(base, 60));
+    if (header->FileHeader.TimeDateStamp != 0x6a16ced2 || header->OptionalHeader.SizeOfImage != 0x99d9000 ||
+        std::memcmp(base + 0xb98668, "\x48\x89\x4c\x24\x08\xb8\x28\x00\x00\x00\xe8\x09\x35\x5d\x01", 15) ||
+        std::memcmp(base + 0x12b7d60, "\x48\x89\x4c\x24\x08\x53\xb8\x20\x00\x00\x00\xe8\x10\x3e\xeb\x00", 16))
+        throw std::runtime_error("This build of Rebirth does not support cinematic playback.");
+    if (!canInvoke() || !scene.index || !read<Address>(base, 0x8f32308))
+        throw std::runtime_error("The cinematic manager is unavailable.");
+    if (action == "hideMarkers" || action == "showMarkers") {
+        // EndFieldOnOffTable uses reference counts. Balance only the holds
+        // acquired here so field scripts retain their own visibility rules.
+        const auto field = read<Address>(base, 0x8f325b8);
+        if (!field || !read<Address>(field, 0x170)) return 0;
+        using SetFieldFlag = void(*)(unsigned char, Name, bool);
+        const bool hide = action == "hideMarkers";
+        const auto change = reinterpret_cast<SetFieldFlag>(base + (hide ? 0x10d10ec : 0x10d10bc));
+        for (const auto flag : {15, 34, 84}) { // OverheadMenu, TargetIcons, QuestIcon
+            if (hide || read<int>(read<Address>(field, 0x170), 0x1a1238c + flag * 4) > 0)
+                change(static_cast<unsigned char>(flag), Name{}, false);
+        }
+        return 1;
+    }
+    if (action == "resetCamera") {
+        // The Reset Camera button points the field camera the way the player
+        // faces. Rebirth rebuilds the orbit from these angles on its next tick.
+        // Other camera modes use a different class here and are left alone.
+        constexpr int fieldCamera = 0x2cb0, pitch = 0x50, yaw = 0x54;
+        if (!table || shortName(type(table)) != "EndPlayerCameraManager") return 0;
+        const auto camera = read<Address>(table, fieldCamera);
+        if (!camera || read<Address>(camera) != base + 0x65437a8) return 0;
+        write(camera + pitch, -10.f);
+        write(camera + yaw, static_cast<float>(ticket) / 100.f);
+        return 1;
+    }
+    using Stream = int(*)(unsigned char, Name, bool);
+    if (action == "pending")
+        return ticket >= 0 && reinterpret_cast<bool(*)(int)>(base + 0x1968864)(ticket);
+    if (action == "stream" || action == "unstream")
+        return action == "stream" ? reinterpret_cast<Stream>(base + 0xdc72b4)(200, scene, false)
+                                  : reinterpret_cast<Stream>(base + 0xdc726c)(255, scene, false);
+    if (action == "stageBattle" || action == "restoreBattle") {
+        // The cinematic manager reads CutSceneListLevel when handing control
+        // back to gameplay. A remote encounter has no territory in this world.
+        constexpr int territory = 160, battleStart = 176;
+        // Only restore the row we detached, even if a world change replaced the bank.
+        static struct { Address record; Name scene, target; } detached{};
+        if (std::memcmp(base + 0xed0056, "\xe8\x9d\xb6\xd2\xff", 5) ||
+            std::memcmp(base + 0xed0065, "\x48\x8b\x80\xa0\x00\x00\x00", 7)) return -1;
+        alignas(16) std::array<std::byte,32> row{};
+        reinterpret_cast<void(*)(void*,Name)>(base + 0xbfb6f8)(row.data(), scene);
+        const auto record = read<Address>(row.data(),8);
+        if (!record) return action == "stageBattle" ? 0 : -2;
+        const auto target = read<Name>(record,territory);
+        const auto start = read<int>(record,battleStart);
+        if (action == "stageBattle" && !start && !target.index) return 0;
+        MEMORY_BASIC_INFORMATION page{};
+        if (!VirtualQuery(record+territory,&page,sizeof(page)) || page.Protect != PAGE_READWRITE ||
+            record+battleStart+4 > static_cast<Address>(page.BaseAddress)+page.RegionSize) return -3;
+        if (action == "restoreBattle") {
+            if (record != detached.record || !equal(scene, detached.scene) ||
+                !equal(region, detached.target) || start || target.index || ticket != 1) return -4;
+            write(record+territory,region);
+            write<int>(record+battleStart,1);
+            detached = {};
+            return 1;
+        }
+        if (start != 1) return -5;
+        detached = {record, scene, target};
+        original = target;
+        write<int>(record+battleStart,0);
+        write(record+territory,Name{});
+        return 1;
+    }
+    if (action == "listed" || action == "stageCamera" || action == "restoreCamera") {
+        alignas(16) std::array<std::byte,32> row{};
+        reinterpret_cast<void(*)(void*,Name)>(base + 0xfac814)(row.data(), scene);
+        const auto record = read<Address>(row.data(),8);
+        if (action == "listed") return record != nullptr;
+        // CutSceneList's camera transition modes refer to a field or battle
+        // camera which is not present during standalone playback.
+        if (!record || !equal(read<Name>(record,488), region) ||
+            !equal(read<Name>(record,416), makeName(widen(name(scene)+"_Asset")))) return 0;
+        constexpr int start = 572, end = 573;
+        MEMORY_BASIC_INFORMATION page{};
+        if (!VirtualQuery(record+start,&page,sizeof(page)) || page.Protect != PAGE_READWRITE ||
+            record+end >= static_cast<Address>(page.BaseAddress)+page.RegionSize) return 0;
+        if (action == "restoreCamera") {
+            if ((ticket & 1) && !read<unsigned char>(record,start)) write<unsigned char>(record+start,3);
+            if ((ticket & 6) && read<unsigned char>(record,end) == 1)
+                write<unsigned char>(record+end,(ticket & 2) ? 2 : 0);
+            return 1;
+        }
+        int mask = 0;
+        if (read<unsigned char>(record,start) == 3) mask |= 1;
+        if (read<unsigned char>(record,end) == 2) mask |= 2;
+        // A chained shot or a battle handoff can leave MainCameraActor at its
+        // final coordinates. Ask for the normal field blend on release instead.
+        if (read<unsigned char>(record,end) == 0) mask |= 4;
+        if (mask & 1) write<unsigned char>(record+start,0);
+        if (mask & 6) write<unsigned char>(record+end,1);
+        return mask;
+    }
+    if (table && (action == "cast" || action == "castSpec" || action == "spawnCast" || action == "restoreCast")) {
+        if (shortName(type(table)) != "DataTable" || shortName(table) != name(scene) + "_IDTable") return -1;
+        const auto rowStruct = findProperty(type(table), "RowStruct");
+        if (!rowStruct || rowStruct.size() != sizeof(Address)) return -2;
+        const auto rowType = read<Address>(table, rowStruct.offset());
+        if (!valid(rowType) || shortName(rowType) != "EndDataTableCutCharaID") return -3;
+        const auto actor = findProperty(rowType, "PachiCharaName");
+        const auto flags = findProperty(rowType, "PachiCharaFlag");
+        const auto spec = findProperty(rowType, "PachiCharaSpec");
+        if (!actor || !flags || !spec || actor.size() != 8 || flags.size() != 4 || spec.size() != 8) return -4;
+        // The cooked UE4.26 row map directly follows RowStruct. Only accept dense maps.
+        const auto map = table + rowStruct.offset() + sizeof(Address);
+        const auto rows = read<Array>(map);
+        if (!rows.count && ticket < 0) return 0;
+        if (!rows.data || rows.count < 1 || rows.count > 4096 || rows.capacity < rows.count ||
+            read<int>(map, 40) != rows.count || read<int>(map, 52) != 0) return -5;
+        if (ticket < 0) return rows.count;
+        if (ticket >= rows.count) return -6;
+        const auto pair = static_cast<Address>(rows.data) + 24 * ticket;
+        const auto id = name(read<Name>(pair));
+        const auto prefix = name(scene) + "_";
+        if (id.compare(0, prefix.size(), prefix) != 0) return -7;
+        const auto row = read<Address>(pair, 8);
+        if (!row || !read<Name>(row, spec.offset()).index) return 0;
+        if (action == "castSpec") {
+            original = read<Name>(row, spec.offset());
+            return 1;
+        }
+        const auto current = read<Name>(row, actor.offset());
+        const int mode = read<int>(row, flags.offset());
+        if (action == "cast") {
+            // Only named field actors need resolution. Props with a BGFA
+            // accessor are provided by the environment levels.
+            if (mode || !current.index) return 0;
+            original = current;
+            return 1;
+        }
+        // Spawned costumes need a private name or Rebirth resolves the
+        // existing field actor again. Restore only our own row changes.
+        const int expected = action == "spawnCast" ? 0 : 1;
+        const auto alias = location.index ? location : region;
+        if (!region.index || !equal(current, expected ? alias : region) || mode != expected) return -8;
+        if (location.index) write(row + actor.offset(), expected ? region : alias);
+        write<int>(row + flags.offset(), 1 - expected);
+        return 1;
+    }
+    if (table) {
+        const auto cls = shortName(type(table));
+        const int slot = cls == "EndDataObjectCutSceneList" ? 0x5730b48 :
+            cls == "EndDataObjectCutSceneListLevel" ? 0x5732ee0 :
+            cls == "EndDataObjectCutSceneBindActorList" ? 0x676ac50 :
+            cls == "EndDataObjectCutsceneAssetDataSize" ? 0x5732b48 : 0;
+        // Verify the exact data object before invoking its register/unregister pair.
+        // Layer 2 compares the object itself when removing a registration.
+        if (!slot || !region.index || read<Address>(table) != base + slot - 0x288) return -1;
+        if (slot == 0x5730b48 && (action == "supplement" || action == "unsupplement"))
+            return supplementScene(table,scene,region,location,action == "unsupplement",base);
+        if (action == "register") {
+            const auto registry = base + (slot == 0x5730b48 ? 0x87126c0 :
+                slot == 0x5732ee0 ? 0x8712710 : slot == 0x676ac50 ? 0x90613c0 : 0x8712670);
+            for (int i = 0; i < 3; ++i) {
+                const auto entries = read<Array>(registry, i * sizeof(Array));
+                if (entries.count < 0 || entries.count > entries.capacity || entries.count > 4096) return -1;
+                for (int j = 0; j < entries.count; ++j) {
+                    const auto weak = static_cast<Address>(entries.data) + j * 16;
+                    if (objectAt(read<int>(weak), read<int>(weak, 4)) == table) return 0;
+                }
+            }
+        }
+        if (action != "register" && action != "unregister") return -1;
+        const auto fn = read<Address>(base + slot, action == "register" ? 0 : 8);
+        reinterpret_cast<void(*)(Address, unsigned char, Name)>(fn)(table, 2, region);
+        return 1;
+    }
+    using Notify = void(*)(Name, int);
+    if (action == "load") {
+        const int ticket = reinterpret_cast<Stream>(base + 0xdc72b4)(200, scene, false);
+        if (ticket < 0) return ticket;
+        reinterpret_cast<Notify>(base + 0x18f5888)(scene, ticket);
+        return ticket;
+    }
+    if (action == "release") {
+        const int ticket = reinterpret_cast<Stream>(base + 0xdc726c)(255, scene, false);
+        if (ticket < 0) return ticket;
+        reinterpret_cast<void(*)(Name)>(base + 0x113d3d0)(scene);
+        reinterpret_cast<Notify>(base + 0x18f5720)(scene, ticket);
+        return ticket;
+    }
+    if (action == "loaded") return reinterpret_cast<Address(*)(Name)>(base + 0xdc7944)(scene) != nullptr;
+    if (action == "ended") return reinterpret_cast<bool(*)(Name)>(base + 0xece5e0)(scene);
+    if (action == "actor") {
+        auto actor = reinterpret_cast<Address(*)(Address,Name)>(base + 0xecf014)(read<Address>(base,0x8f32308),scene);
+        return valid(actor) ? 1 : 0;
+    }
+    const auto ready = reinterpret_cast<bool(*)(Name)>(base + 0xb98668);
+    if (action == "ready") return ready(scene);
+    if (action != "play" || !ready(scene)) return false;
+    // Match the zero-initialized field playback settings used by the game.
+    alignas(16) std::array<std::byte, 32> settings{};
+    return reinterpret_cast<bool(*)(Name, const void*)>(base + 0x12b7d60)(scene, settings.data());
+}
+
 bool valid(Address object) { return rebirth_addr::live_object_valid(reinterpret_cast<std::uintptr_t>(object)); }
 
 std::string name(Name value) {

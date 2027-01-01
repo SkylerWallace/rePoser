@@ -62,6 +62,8 @@ const DEFAULT_FOV: i32 = 45;
 const AXIS_LIMITS: [i32; 6] = [180, 100, 250, 100, 30, 180];
 const CAMERA_AXIS_LIMITS: [i32; 6] = [180, 400, 400, 400, 30, 180];
 pub const TRACKING_MODES: [&str; 4] = ["Fixed", "Face", "Chest", "Face & chest blend"];
+/// The bridge returns this while the field is handed back after a cutscene.
+const UNLOADING: &str = "still unloading";
 const TRACKING_KEYS: [&str; 4] = ["fixed", "face", "chest", "face_chest"];
 pub const DEFAULT_TRACKING: usize = 3;
 
@@ -148,6 +150,11 @@ pub enum Action {
     ApplyMesh,
     Discover,
     SelectScene(&'static str),
+    SelectCutscene(&'static str),
+    PlayCutscene(&'static str),
+    AttachCutscene,
+    ReleaseCutscene,
+    SelectCast(&'static str),
     SelectGameplay(&'static str),
     PlayPause,
     Step(bool),
@@ -191,7 +198,9 @@ pub enum Action {
     ShopPortrait,
     Screenshot,
     ChooseBlender,
-    BlenderPortrait,
+    OpenBlenderDialog,
+    CloseBlenderDialog,
+    BlenderPortrait(crate::blender::Output),
 }
 
 #[derive(Debug, Clone)]
@@ -210,6 +219,7 @@ pub enum JobResult {
 enum Effect {
     None,
     Scene(String),
+    Cutscene,
     Gameplay,
     Outfit,
     CharacterTab {
@@ -349,6 +359,15 @@ pub struct Studio {
     pub position: u32,
     pub original: Option<u32>,
     pub jumps: Vec<u32>,
+    pub cutscene: bool,
+    next_cutscene: Option<(&'static str, String)>,
+    cutscene_retry: Option<(String, Instant)>,
+    cutscene_deadline: Instant,
+    cutscene_problem: Option<String>,
+    // rePoser started the scene, so ending it can reopen the Studio. A scene
+    // the game started keeps going.
+    cutscene_started: bool,
+    resume_studio: bool,
     pub playing: bool,
     pub full_scene: bool,
     pub step: String,
@@ -377,6 +396,7 @@ pub struct Studio {
     pub screenshot_folder: PathBuf,
     detected_blender: Option<PathBuf>,
     blender_override: PathBuf,
+    pub blender_dialog: bool,
     pub blender_working: bool,
     pub poses: Vec<SavedPose>,
     pub selected_pose: Option<SavedPose>,
@@ -479,6 +499,13 @@ impl Studio {
             position: 0,
             original: None,
             jumps: Vec::new(),
+            cutscene: false,
+            next_cutscene: None,
+            cutscene_retry: None,
+            cutscene_deadline: Instant::now(),
+            cutscene_problem: None,
+            cutscene_started: false,
+            resume_studio: false,
             playing: false,
             full_scene: false,
             step: "0.2".into(),
@@ -507,6 +534,7 @@ impl Studio {
             screenshot_folder,
             detected_blender: crate::blender::detect(),
             blender_override: PathBuf::new(),
+            blender_dialog: false,
             blender_working: false,
             poses: Vec::new(),
             selected_pose: None,
@@ -679,6 +707,10 @@ impl Studio {
         }
     }
 
+    pub fn can_export_blender(&self) -> bool {
+        self.active && self.in_shot && !self.blender_working && !self.busy()
+    }
+
     pub fn busy_except_pose_updates(&self) -> bool {
         self.busy_with(|effect| !matches!(effect, Effect::None | Effect::EditorPreview(_)))
     }
@@ -743,7 +775,7 @@ impl Studio {
                 self.pose_menu.popup = None;
                 self.pose_menu.dialog = None;
             }
-            _ if !self.layout.browsing_poses() => {}
+            _ if self.cutscene || !self.layout.browsing_poses() => {}
             PoseAction::RenameInput(name) => {
                 if let Some(DialogState::Rename {
                     name: draft, error, ..
@@ -973,6 +1005,7 @@ impl Studio {
             .find_map(|command| match &command.effect {
                 Effect::CheckBridge => Some("Connecting to Rebirth…"),
                 Effect::Scene(_) => Some("Loading cutscene and animations…"),
+                Effect::Cutscene => Some("Checking for a cutscene in Rebirth..."),
                 Effect::Gameplay => Some("Loading gameplay animation…"),
                 Effect::Outfit | Effect::BackgroundCharacter => Some("Loading character model…"),
                 Effect::CharacterTab { .. } => Some("Switching character…"),
@@ -1025,7 +1058,7 @@ impl Studio {
             || self.closing.is_some()
         {
             subscriptions.push(iced::time::every(Duration::from_millis(16)).map(|_| Message::Tick));
-        } else if self.active {
+        } else if self.active || self.cutscene {
             subscriptions
                 .push(iced::time::every(Duration::from_millis(220)).map(|_| Message::Tick));
         } else if self.auto_outfit {
@@ -1085,10 +1118,14 @@ impl Studio {
                     self.pose_menu.modifiers = iced::keyboard::Modifiers::empty();
                 }
             }
-            Message::Mesh(value) => self.mesh = value,
+            Message::Mesh(value) => {
+                if !self.cutscene {
+                    self.mesh = value;
+                }
+            }
             Message::Seek(value) => self.seek(value),
             Message::SeekDone => self.finish_seek(),
-            Message::ToggleStudioPause if !self.busy_except_pose_updates() => {
+            Message::ToggleStudioPause if !self.cutscene && !self.busy_except_pose_updates() => {
                 if self.paused && self.check_mesh() {
                     self.paused = false;
                     self.restore_character_group = self.character_tabs.len() > 1;
@@ -1125,7 +1162,56 @@ impl Studio {
     }
 
     fn action(&mut self, action: Action) -> Task<Message> {
+        if self.cutscene
+            && !matches!(
+                action,
+                Action::SelectCutscene(_)
+                    | Action::PlayCutscene(_)
+                    | Action::AttachCutscene
+                    | Action::ReleaseCutscene
+                    | Action::SelectCast(_)
+                    | Action::PlayPause
+                    | Action::Step(_)
+                    | Action::StepSize(_)
+            )
+        {
+            return Task::none();
+        }
         match action {
+            Action::SelectCutscene(_) | Action::PlayCutscene(_) | Action::AttachCutscene
+                if self.installed && !self.busy() =>
+            {
+                let (scene, args) =
+                    if let Action::SelectCutscene(scene) | Action::PlayCutscene(scene) = action {
+                        let Some(id) = catalog_scene(scene) else {
+                            self.notice = "Missing cutscene package metadata.".into();
+                            return Task::none();
+                        };
+                        (
+                            id,
+                            if matches!(action, Action::PlayCutscene(_)) {
+                                format!("{id} start")
+                            } else {
+                                id.to_owned()
+                            },
+                        )
+                    } else {
+                        ("", "current".into())
+                    };
+                if self.cutscene {
+                    self.close_preview();
+                    self.next_cutscene = Some((scene, args));
+                    self.notice = "Closing the current cutscene…".into();
+                } else {
+                    self.resume_studio = !self.paused;
+                    self.begin_cutscene(scene, args);
+                }
+            }
+            Action::ReleaseCutscene if self.cutscene && !self.busy() => {
+                self.notice = "Cutscene ended.".into();
+                self.close_preview();
+            }
+            Action::SelectCast(name) => self.layout.select_cast(name),
             Action::AddCharacterTab => self.change_character_tab(None, None),
             Action::SelectCharacterTab(id) => self.change_character_tab(Some(id), None),
             Action::CloseCharacterTab(id) if self.character_tabs.len() > 1 => {
@@ -1218,7 +1304,7 @@ impl Studio {
                     Effect::Gameplay,
                 );
             }
-            Action::PlayPause if self.session.is_some() && !self.busy() => {
+            Action::PlayPause if self.session.is_some() && self.duration > 0 && !self.busy() => {
                 self.clear_pose_editor();
                 self.seek_pending = false;
                 self.finish_seek();
@@ -1465,9 +1551,12 @@ impl Studio {
                     Message::Job,
                 );
             }
-            Action::BlenderPortrait
-                if self.active && self.in_shot && !self.busy() && !self.blender_working =>
-            {
+            Action::OpenBlenderDialog if self.can_export_blender() => self.blender_dialog = true,
+            Action::CloseBlenderDialog => self.blender_dialog = false,
+            Action::BlenderPortrait(output) => {
+                if !std::mem::take(&mut self.blender_dialog) || !self.can_export_blender() {
+                    return Task::none();
+                }
                 if !self.blender_sample_supported {
                     self.notice =
                         "Restart Rebirth with the updated rePoser bridge to render in Blender."
@@ -1498,6 +1587,7 @@ impl Studio {
                     game: self.desktop.game.clone(),
                     folder: self.screenshot_folder.clone(),
                     character: BLENDER_CHARACTERS[self.character],
+                    output,
                 };
                 self.playing = false;
                 self.finish_seek();
@@ -1510,6 +1600,33 @@ impl Studio {
             _ => {}
         }
         Task::none()
+    }
+
+    fn begin_cutscene(&mut self, scene: &'static str, args: String) {
+        self.auto_outfit = false;
+        self.bridge_ready = false;
+        self.pose_menu.popup = None;
+        self.pose_menu.dialog = None;
+        self.clear_parked_poses();
+        self.reset_preview();
+        self.layout.select_scene(scene);
+        self.cutscene = true;
+        self.cutscene_started = args.ends_with(" start");
+        self.cutscene_problem = None;
+        self.cutscene_deadline = Instant::now() + Duration::from_secs(120);
+        self.paused = false;
+        self.enqueue("cutscene", args, Effect::Cutscene);
+    }
+
+    /// Go back to where the cutscene was opened from.
+    fn finish_cutscene(&mut self) {
+        self.layout.select_scene("");
+        self.paused = !(self.resume_studio && self.cutscene_started);
+        if !self.paused {
+            self.auto_outfit = self.installed;
+            self.last_outfit_probe = None;
+            self.restore_character_group = self.character_tabs.len() > 1;
+        }
     }
 
     fn pose_target(&mut self) -> Option<PathBuf> {
@@ -2046,7 +2163,7 @@ impl Studio {
     }
 
     fn seek(&mut self, value: u32) {
-        if self.session.is_some() && !self.busy() {
+        if self.session.is_some() && self.duration > 0 && !self.busy() {
             self.clear_pose_editor();
             self.playing = false;
             self.position = value.min(self.duration);
@@ -2067,6 +2184,8 @@ impl Studio {
         self.hide_title_menu = false;
         self.thumbnail_batch = None;
         self.auto_outfit = false;
+        self.next_cutscene = None;
+        self.cutscene_retry = None;
         self.queue.clear();
         self.scrub_at = None;
         self.playing = false;
@@ -2578,7 +2697,9 @@ impl Studio {
         }
         if let Some(request) = &self.request {
             let result = self.bridge.reply(&request.id).or_else(|| {
-                let timeout = if matches!(request.command.action, "play" | "blender_sample") {
+                let timeout = if self.cutscene
+                    || matches!(request.command.action, "play" | "blender_sample")
+                {
                     60
                 } else {
                     12
@@ -2603,10 +2724,13 @@ impl Studio {
         {
             self.enqueue("end_studio", String::new(), Effect::Close);
         }
-        if self
-            .scrub_at
-            .is_some_and(|at| at.elapsed() >= Duration::from_millis(120))
-        {
+        if self.scrub_at.is_some_and(|at| {
+            scrub_ended(
+                at.elapsed(),
+                self.cutscene,
+                super::camera_keys::pointer_held(),
+            )
+        }) {
             self.finish_seek();
         }
         if self.seek_pending
@@ -2639,6 +2763,20 @@ impl Studio {
             self.editor_sample_attempted = true;
             self.playing = false;
             self.enqueue("editor_sample", String::new(), Effect::EditorSample);
+        }
+        if let Some((args, _)) = self
+            .cutscene_retry
+            .take_if(|(_, due)| Instant::now() >= *due)
+        {
+            self.enqueue("cutscene", args, Effect::Cutscene);
+        }
+        if self.cutscene
+            && self.session.is_some()
+            && self.queue.is_empty()
+            && self.scrub_at.is_none()
+            && self.last_status.elapsed() >= Duration::from_millis(200)
+        {
+            self.control("status", "");
         }
         if self.queue.is_empty() && self.active {
             if self.hide_title_menu && Instant::now() >= self.title_menu_renewal {
@@ -2729,7 +2867,11 @@ impl Studio {
                     self.blocked_since = None;
                     if matches!(
                         command.effect,
-                        Effect::Scene(_) | Effect::Gameplay | Effect::Saved(..) | Effect::Outfit
+                        Effect::Scene(_)
+                            | Effect::Gameplay
+                            | Effect::Cutscene
+                            | Effect::Saved(..)
+                            | Effect::Outfit
                     ) {
                         self.preview_may_exist = true;
                         self.notice = "Loading preview in Rebirth…".into();
@@ -2776,14 +2918,44 @@ impl Studio {
 
     fn receive(&mut self, request: Request, result: Result<String, String>) -> Task<Message> {
         let Request { id, command, .. } = request;
+        // A poll sent before Release can finish while end_studio is queued.
+        if self.cutscene
+            && matches!(command.action, "status" | "play" | "pause" | "seek")
+            && self.queue.iter().any(|c| c.action == "end_studio")
+        {
+            return Task::none();
+        }
         let detail = match result {
             Ok(detail) => detail,
             Err(error) => {
                 self.notice = error;
                 self.playing = false;
+                if command.action == "cutscene"
+                    && self.notice.contains(UNLOADING)
+                    && Instant::now() < self.cutscene_deadline
+                {
+                    self.notice = "Waiting for the previous cutscene to unload…".into();
+                    self.cutscene_retry =
+                        Some((command.args, Instant::now() + Duration::from_millis(400)));
+                    return Task::none();
+                }
+                if self.cutscene
+                    && matches!(
+                        command.action,
+                        "status" | "play" | "pause" | "seek" | "cutscene"
+                    )
+                {
+                    self.close_preview();
+                    self.cutscene_problem = Some(self.notice.clone());
+                    return Task::none();
+                }
                 match command.effect {
                     Effect::None if command.action == "title_menu" => self.hide_title_menu = false,
                     Effect::CheckBridge => {
+                        if self.cutscene {
+                            self.cutscene = false;
+                            self.paused = true;
+                        }
                         self.thumbnail_batch = None;
                         self.queue.clear();
                         if self.notice.contains("Select a character") {
@@ -2801,6 +2973,7 @@ impl Studio {
                             "Player controller unavailable",
                             "Could not identify the original view target",
                             "The player world is unavailable",
+                            UNLOADING,
                         ]
                         .iter()
                         .any(|message| self.notice.contains(message));
@@ -2825,6 +2998,8 @@ impl Studio {
                         }
                     }
                     Effect::Close => {
+                        self.paused |= self.cutscene;
+                        self.next_cutscene = None;
                         self.clear_parked_poses();
                         self.reset_preview();
                         if let Some(window) = self.closing.take() {
@@ -2837,6 +3012,11 @@ impl Studio {
             }
         };
         match command.effect {
+            Effect::Cutscene => {
+                self.session = Some(id);
+                self.last_status = Instant::now();
+                self.read_time(&detail);
+            }
             Effect::CheckBridge => {
                 self.bridge_ready = detail.lines().any(|line| line == "lighting_presets_v2");
                 self.manual_lighting_supported =
@@ -2853,7 +3033,13 @@ impl Studio {
                     detail.lines().any(|line| line == "outfit_options_v3");
                 self.character_tabs_supported =
                     detail.lines().any(|line| line == "character_tabs_v1");
-                if !self.bridge_ready {
+                if !self.bridge_ready
+                    || (self.cutscene && !detail.lines().any(|line| line == "full_cutscenes_v7"))
+                {
+                    if self.cutscene {
+                        self.cutscene = false;
+                        self.paused = true;
+                    }
                     self.thumbnail_batch = None;
                     self.queue.clear();
                     self.notice = "Restart Rebirth to load the updated rePoser bridge.".into();
@@ -2915,7 +3101,9 @@ impl Studio {
                 self.read_time(&detail);
                 self.notice = match command.action {
                     "saved_pose" => detail,
-                    "outfit" => format!("{} model ready.", CHARACTERS[self.active_character]),
+                    "outfit" => self.cutscene_problem.take().unwrap_or_else(|| {
+                        format!("{} model ready.", CHARACTERS[self.active_character])
+                    }),
                     _ => "Preview ready.".into(),
                 };
                 if self.frame.is_none() {
@@ -3003,7 +3191,15 @@ impl Studio {
                 match (mesh, snapshot, view) {
                     (Some(mesh), Ok(snapshot), Some(view)) => {
                         self.blender_working = true;
-                        self.notice = "Exporting the preview and rendering it in Blender…".into();
+                        self.notice = match portrait.output {
+                            crate::blender::Output::Screenshot => {
+                                "Exporting the preview and rendering it in Blender…"
+                            }
+                            crate::blender::Output::Scene => {
+                                "Saving the preview as a Blender scene…"
+                            }
+                        }
+                        .into();
                         let mesh = mesh.to_owned();
                         let view = view.to_owned();
                         let attachments: Vec<_> = lines.map(str::to_owned).collect();
@@ -3070,14 +3266,25 @@ impl Studio {
                 );
             }
             Effect::Close => {
+                let was_cutscene = self.cutscene;
                 self.clear_parked_poses();
                 self.reset_preview();
-                self.notice = if self.paused {
-                    "rePoser paused."
+                if was_cutscene {
+                    if self.closing.is_none()
+                        && let Some((scene, args)) = self.next_cutscene.take()
+                    {
+                        self.begin_cutscene(scene, args);
+                        return Task::none();
+                    }
+                    self.finish_cutscene();
                 } else {
-                    "Preview closed."
+                    self.notice = if self.paused {
+                        "rePoser paused."
+                    } else {
+                        "Preview closed."
+                    }
+                    .into();
                 }
-                .into();
                 if let Some(window) = self.closing.take() {
                     return window::close(window);
                 }
@@ -3224,6 +3431,7 @@ impl Studio {
     }
 
     fn reset_preview(&mut self) {
+        self.cutscene = false;
         self.hide_title_menu = false;
         self.clear_pose_editor();
         self.selected_pose = None;
@@ -3274,12 +3482,46 @@ impl Studio {
     }
 
     fn read_time(&mut self, detail: &str) {
+        if self.cutscene {
+            match detail.trim() {
+                "loading" => {
+                    self.notice = format!("Loading {} in Rebirth...", self.layout.selected_scene());
+                    return;
+                }
+                "waiting" => {
+                    self.notice = match self.layout.selected_scene() {
+                        "" => "Waiting for a cutscene in Rebirth...".into(),
+                        id => format!("Waiting for {id} in Rebirth..."),
+                    };
+                    return;
+                }
+                "multiple" => {
+                    self.notice = "Waiting for a single matching cinematic player...".into();
+                    return;
+                }
+                _ => {}
+            }
+        }
         let fields: Vec<_> = detail.lines().next().unwrap_or("").split('\t').collect();
         if let [position, duration, rest @ ..] = fields.as_slice()
             && let (Some(position), Some(duration)) = (millis(position), millis(duration))
         {
             self.position = position.min(duration);
             self.position_sampled_at = Instant::now();
+            if self.cutscene {
+                if self.duration == 0 && duration > 0 {
+                    if let Some(id) = rest.get(1).and_then(|id| catalog_scene(id)) {
+                        self.layout.select_scene(id);
+                    }
+                    self.notice = if self.cutscene_started {
+                        "Cutscene ready."
+                    } else {
+                        "Attached to the live cutscene."
+                    }
+                    .into();
+                }
+                self.playing = rest.first() == Some(&"playing");
+            }
             self.duration = duration;
             self.in_shot = rest.first().is_none_or(|shot| !shot.is_empty());
             self.original = rest.get(1).and_then(|value| millis(value));
@@ -3299,12 +3541,26 @@ impl Studio {
 fn on_off(value: bool) -> &'static str {
     if value { "on" } else { "off" }
 }
+fn catalog_scene(id: &str) -> Option<&'static str> {
+    include_str!("../data/scene-details.tsv")
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(name, _)| (name == id).then_some(name))
+}
+
 fn millis(value: &str) -> Option<u32> {
     let ms = value.parse::<f64>().ok()? * 1000.;
     (0.0..=u32::MAX as f64)
         .contains(&ms)
         .then(|| ms.floor() as u32)
 }
+/// Settle after a pause in input. In a full cutscene that wakes the cast and can
+/// replay a lead-in, so wait until the mouse lets go of the timeline.
+fn scrub_ended(idle: Duration, cutscene: bool, held: bool) -> bool {
+    idle >= Duration::from_millis(120) && !(cutscene && held)
+}
+
 fn busy_mailbox(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(80 | 183 | 32))
 }
@@ -3387,6 +3643,121 @@ mod tests {
             "Portrait.lighting.json".into(),
         )));
         assert_eq!(studio.lighting_editor.wire(), wire);
+    }
+
+    #[test]
+    fn cutscene_selection_and_transport_stay_independent_of_the_selected_mesh() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut studio, _) = Studio::boot(
+            Desktop {
+                game: folder.path().into(),
+                timing_cache: folder.path().into(),
+            },
+            Bridge::new(folder.path().into()),
+            &crate::settings::Preferences::default(),
+        );
+        studio.installed = true;
+        studio.paused = true;
+        studio.mesh.clear();
+        assert!(catalog_scene("unknown").is_none());
+        let _ = studio.action(Action::SelectCutscene("EV_GOLDE_0020"));
+        let command = studio.queue.pop_front().unwrap();
+        assert_eq!(command.action, "cutscene");
+        assert_eq!(command.args, "EV_GOLDE_0020");
+        let reply = |command| Request {
+            id: "42".into(),
+            command,
+            sent: Instant::now(),
+        };
+        let _ = studio.receive(reply(command), Ok("waiting".into()));
+        assert!(studio.cutscene && !studio.active && !studio.can_save_pose());
+        studio.read_time("1.5\t10.0\tplaying");
+        assert!(studio.playing);
+        studio.seek(12500);
+        studio.finish_seek();
+        let seek = studio.queue.pop_front().unwrap();
+        assert_eq!((seek.action, seek.args.as_str()), ("seek", "10.000"));
+        let _ = studio.receive(reply(seek), Ok("9.966667\t10.0\tpaused".into()));
+        assert!(!studio.playing);
+        assert_eq!(studio.position, 9966);
+        studio.control("status", "");
+        let poll = studio.queue.pop_front().unwrap();
+        let _ = studio.action(Action::ReleaseCutscene);
+        let _ = studio.receive(reply(poll), Ok("waiting".into()));
+        assert_eq!(studio.notice, "Cutscene ended.");
+        let close = studio.queue.pop_front().unwrap();
+        assert_eq!(close.action, "end_studio");
+        let _ = studio.receive(reply(close), Ok(String::new()));
+        assert!(!studio.cutscene && studio.session.is_none());
+        let _ = studio.action(Action::PlayCutscene("EV_GOLDE_0020"));
+        let launch = studio.queue.pop_front().unwrap();
+        assert_eq!(launch.action, "cutscene");
+        assert_eq!(launch.args, "EV_GOLDE_0020 start");
+        let _ = studio.receive(reply(launch), Ok("loading".into()));
+        assert!(studio.cutscene && !studio.playing);
+        let _ = studio.action(Action::ReleaseCutscene);
+        let cancel = studio.queue.pop_front().unwrap();
+        assert_eq!(cancel.action, "end_studio");
+        let _ = studio.receive(reply(cancel), Ok(String::new()));
+        let _ = studio.action(Action::AttachCutscene);
+        assert_eq!(studio.queue.pop_front().unwrap().args, "current");
+    }
+
+    #[test]
+    fn choosing_another_cutscene_waits_for_the_first_and_ending_it_reopens_the_studio() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut studio, _) = Studio::boot(
+            Desktop {
+                game: folder.path().into(),
+                timing_cache: folder.path().into(),
+            },
+            Bridge::new(folder.path().into()),
+            &crate::settings::Preferences::default(),
+        );
+        studio.installed = true;
+        studio.paused = false;
+        let reply = |command| Request {
+            id: "42".into(),
+            command,
+            sent: Instant::now(),
+        };
+        let _ = studio.action(Action::PlayCutscene("EV_GOLDE_0020"));
+        let first = studio.queue.pop_front().unwrap();
+        let _ = studio.receive(reply(first), Ok("1.0\t10.0\tplaying".into()));
+
+        let _ = studio.action(Action::PlayCutscene("EV_CORLE_0500"));
+        let close = studio.queue.pop_front().unwrap();
+        assert_eq!(close.action, "end_studio");
+        assert!(studio.queue.is_empty());
+        let _ = studio.receive(reply(close), Ok(String::new()));
+        let second = studio.queue.pop_front().unwrap();
+        assert_eq!(second.args, "EV_CORLE_0500 start");
+        assert_eq!(studio.layout.selected_scene(), "EV_CORLE_0500");
+
+        // The field can still be coming back from the first scene.
+        let wait = "The previous scene is still unloading. Try again in a moment.";
+        let _ = studio.receive(reply(second), Err(wait.into()));
+        assert!(studio.cutscene && studio.queue.is_empty());
+        assert_eq!(
+            studio.cutscene_retry.as_ref().unwrap().0,
+            "EV_CORLE_0500 start"
+        );
+
+        let _ = studio.action(Action::ReleaseCutscene);
+        assert!(studio.cutscene_retry.is_none());
+        let close = studio.queue.pop_front().unwrap();
+        let _ = studio.receive(reply(close), Ok(String::new()));
+        assert!(!studio.cutscene && !studio.paused && studio.auto_outfit);
+        assert_eq!(studio.layout.selected_scene(), "");
+
+        // A scene the game started keeps the game in charge afterwards.
+        let _ = studio.action(Action::AttachCutscene);
+        let attach = studio.queue.pop_front().unwrap();
+        let _ = studio.receive(reply(attach), Ok("waiting".into()));
+        let _ = studio.action(Action::ReleaseCutscene);
+        let close = studio.queue.pop_front().unwrap();
+        let _ = studio.receive(reply(close), Ok(String::new()));
+        assert!(studio.paused && !studio.auto_outfit);
     }
 
     #[test]
@@ -3519,6 +3890,16 @@ mod tests {
                 .notice
                 .contains("Pose does not match the selected outfit")
         );
+    }
+
+    #[test]
+    fn a_resting_mouse_does_not_end_a_cutscene_drag() {
+        let (short, long) = (Duration::from_millis(60), Duration::from_secs(5));
+        assert!(!scrub_ended(short, true, false));
+        assert!(!scrub_ended(long, true, true));
+        // Arrow keys send no release, so a pause still settles the shot.
+        assert!(scrub_ended(long, true, false));
+        assert!(scrub_ended(long, false, true));
     }
 
     #[test]

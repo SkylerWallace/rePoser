@@ -61,12 +61,19 @@ pub struct PortraitResult {
     pub studio_warning: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Output {
+    Screenshot,
+    Scene,
+}
+
 pub struct Portrait {
     pub exe: PathBuf,
     pub mapping: PathBuf,
     pub game: PathBuf,
     pub folder: PathBuf,
     pub character: &'static str,
+    pub output: Output,
 }
 
 impl Portrait {
@@ -200,6 +207,13 @@ impl Portrait {
             .arg("--output")
             .arg(work.path())
             .args(["--name", "portrait", "--no-face-camera"]);
+        let (extension, step) = match self.output {
+            Output::Screenshot => ("png", "Blender render"),
+            Output::Scene => {
+                render.arg("--blend-only");
+                ("blend", "Blender scene export")
+            }
+        };
         let mut studio_warning = None;
         if self.character == "tifa" {
             match crate::blender_assets::tifa_studio(&resources) {
@@ -211,13 +225,13 @@ impl Portrait {
                 }
             }
         }
-        run(&mut render, "Blender render")?;
+        run(&mut render, step)?;
 
-        let mut png = fs::File::open(work.path().join("portrait.png"))?;
+        let mut output = fs::File::open(work.path().join("portrait").with_extension(extension))?;
         let mut staged = tempfile::NamedTempFile::new_in(folder)?;
-        io::copy(&mut png, &mut staged)?;
+        io::copy(&mut output, &mut staged)?;
         let filename = format!(
-            "Blender-{}.png",
+            "Blender-{}.{extension}",
             chrono::Local::now().format("%Y%m%d-%H%M%S-%3f")
         );
         let path = folder.join(filename);

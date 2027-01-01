@@ -22,6 +22,8 @@ rePoser verifies the standalone executable against the SHA-256 digest published 
 
 See the [rePoser guide](rePoser.md) for controls. With Rebirth and the rePoser bridge running, the selected character's default outfit opens automatically. Select a cutscene or saved pose to load it, then choose a frame using the timeline and transport controls. After attaching rePoser, press **Ctrl+Alt+F10** in Rebirth to launch or restore it.
 
+The **Cutscenes** tab plays whole cutscenes in the game, with their cast, scenery, camera, and music, on a timeline you can scrub. This is experimental, and some scenes still have wrong lighting or missing pieces. Load a separate save first and don't save your main progress afterward. See [Full cutscenes](rePoser.md#full-cutscenes-experimental).
+
 The desktop app uses Rust and Windows APIs for setup, file dialogs, the framing guide, and PNG export. The embedded retoc library extracts uncached scenes and lists model packages. The Oodle decoder is verified and cached under `%LOCALAPPDATA%\rePoser\resources` on first use. rePoser reuses a verified copy from an older build's EXE folder when available, or downloads the decoder on demand.
 
 Closing rePoser unloads the preview and restores the game camera, UI, and temporary capture settings. If rePoser is force-closed, the bridge cleans up once the rePoser heartbeat expires. Restart Rebirth after updating the bridge. Poses save to `Documents\rePoser\Poses` by default, and screenshots save to `Documents\rePoser\Screenshots`. Use **Up** in Saved Poses to reach poses saved in the old default folder.

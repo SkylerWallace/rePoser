@@ -42,6 +42,17 @@ pub fn event(event: Event, status: Status, _: window::Id) -> Option<super::Messa
     Some(super::Message::CameraInput(input))
 }
 
+/// A mouse resting mid-drag sends no events, so ask Windows for the button.
+/// Either one counts because the primary button can be swapped.
+pub fn pointer_held() -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON,
+    };
+    [VK_LBUTTON, VK_RBUTTON]
+        .into_iter()
+        .any(|key| unsafe { GetAsyncKeyState(key as i32) } < 0)
+}
+
 pub fn binding(code: Code) -> Option<(usize, i32, u16)> {
     let (axis, step, bit) = match code {
         Code::KeyJ => (0, -2, 0),

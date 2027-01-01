@@ -1772,7 +1772,7 @@ if commandPath then
     local meshFilter = "PC0002_09_Tifa_CostaClothing2"
 
     local function sequenceName(player)
-        local asset = valid(player.GetSequence) and player:GetSequence()
+        local asset = valid(player.GetSequence) and player:GetSequence() or player.Sequence
         return asset and valid(asset) and asset:GetFullName() or player:GetFullName()
     end
 
@@ -1802,6 +1802,18 @@ if commandPath then
         return (type(frame) == "number" and frame or frame.Value), qualified.Rate
     end
 
+    local function jumpToFrame(player, target)
+        if valid(player.JumpToFrame) then
+            player:JumpToFrame({FrameNumber = {Value = target}, SubFrame = 0})
+        else
+            assert(valid(player.SetPlaybackPosition), "Sequence jump unavailable")
+            player:SetPlaybackPosition({
+                Frame = {FrameNumber = {Value = target}, SubFrame = 0},
+                PositionType = 0, UpdateMethod = 1, -- Frame, Jump
+            })
+        end
+    end
+
     local function seekSequence(target, delta)
         currentSequence()
         assert(sequencePaused and not sequence:IsPlaying(), "Pause the sequence before stepping")
@@ -1812,15 +1824,7 @@ if commandPath then
             "Sequence time could not be decoded")
         target = target or (before + delta)
         assert(target >= first and target < last, "Reached the sequence boundary")
-        if valid(sequence.JumpToFrame) then
-            sequence:JumpToFrame({FrameNumber = {Value = target}, SubFrame = 0})
-        else
-            assert(valid(sequence.SetPlaybackPosition), "Sequence jump unavailable")
-            sequence:SetPlaybackPosition({
-                Frame = {FrameNumber = {Value = target}, SubFrame = 0},
-                PositionType = 0, UpdateMethod = 1, -- Frame, Jump
-            })
-        end
+        jumpToFrame(sequence, target)
         local actual = timelineFrame(sequence:GetCurrentTime())
         assert(actual == target and not sequence:IsPlaying(), "Sequence did not hold the requested frame")
         print(prefix .. string.format("Cutscene stepped %d -> %d (%d/%d fps) %s\n",
@@ -1948,6 +1952,7 @@ if commandPath then
                 "pose_editor_v2",
                 "blender_sample_v2",
                 "title_menu_v1",
+                "full_cutscenes_v7",
                 "startup_portraits_v1",
                 "character_tabs_v1",
                 "outfit_options_v1",
@@ -3127,8 +3132,10 @@ if commandPath then
         end
     end
 
+    local cinema = {}
     for _, action in ipairs({"play", "pause", "seek", "status"}) do
         studioActions[action] = function(value, live)
+            if cinema.session then return cinema.control(action, value, live) end
             if scenePreview then
                 local scene = scenePreview
                 assert(not scene.failure or action == "seek", scene.failure)
@@ -4196,12 +4203,404 @@ if commandPath then
         end
     end
 
+    -- Some flashbacks reuse the field's fixtures in a different version of
+    -- the room. Require matching fixtures, then include point lights whose
+    -- attenuation spheres reach the set, including lights between fixtures.
+    -- All changes are confined to the temporary copy of the field light map.
+    local function stageRoomLights(session, parent, private)
+        local fixtures, candidates, points = {}, {}, {}
+        local lo, hi = {}, {}
+        local axes = {"X","Y","Z"}
+        local function key(p)
+            return string.format("%.0f/%.0f/%.0f", p.X, p.Y, p.Z)
+        end
+        for _, actor in ipairs(FindObjects("Actor") or {}) do
+            if valid(actor) then
+                local class, path = actor:GetFullName():match("^(%S+) (/Game/.-)_LevelInstance_%d+%.")
+                if path and private[path] and actor:GetWorld() == session.world then
+                    if class == "EndEnvironmentStaticMeshActor" then
+                        local p = actor:K2_GetActorLocation()
+                        if path == parent then candidates[key(p)] = true
+                        elseif path:find("/Layout/Cut/",1,true) then
+                            if path:match("_Light$") then fixtures[key(p)] = true end
+                            for _, axis in ipairs(axes) do
+                                lo[axis] = math.min(lo[axis] or p[axis], p[axis])
+                                hi[axis] = math.max(hi[axis] or p[axis], p[axis])
+                            end
+                        end
+                    end
+                    if path == parent then
+                        if class == "PointLight" then table.insert(points, actor) end
+                        if class == "PostProcessVolume" then actor.bEnabled = false end
+                        if not actor.bHidden then actor:SetActorHiddenInGame(true) end
+                    end
+                end
+            end
+        end
+        local matched = 0
+        for k in pairs(candidates) do
+            if fixtures[k] then matched = matched + 1 end
+        end
+        local count = 0
+        for _, actor in ipairs(points) do
+            if matched == 0 then break end
+            local p = actor:K2_GetActorLocation()
+            local component = actor.PointLightComponent
+            if not valid(component) then component = actor.LightComponent end
+            local radius = valid(component) and component.AttenuationRadius
+            local distance = 0
+            for _, axis in ipairs(axes) do
+                distance = distance + math.max(0,lo[axis]-p[axis],p[axis]-hi[axis])^2
+            end
+            if radius and distance <= radius^2 then
+                actor:SetActorHiddenInGame(false)
+                count = count + 1
+            end
+        end
+        print(prefix.."Matched "..matched.." room fixtures and "..count.." field point lights\n")
+        private[parent] = nil
+    end
+
+    -- Invisible walls are hidden meshes too, and the game never shows them.
+    local function invisibleWall(actor)
+        local component = actor.StaticMeshComponent
+        if not valid(component) then return false end
+        local mesh = component.StaticMesh
+        return valid(mesh) and mesh:GetFullName():find("/Environment/Collision/", 1, true) ~= nil
+    end
+
+    local function stageScenery(session)
+        local private, field = {}, {}
+        local parent
+        for _, instance in ipairs(session.instances or {}) do
+            if instance.field then field[instance.name] = true end
+            if session.plan.ambient and instance.name:match("[^/]+$") == session.plan.location .. "_Light" then
+                parent = instance.name
+            end
+            if instance.name:find("/Layout/Cut/", 1, true)
+                or instance.name:find("/0001-WORLD/Layout/Lighting/", 1, true)
+                or instance.name:find("_TimeSet_", 1, true)
+                or instance.name:match("_Terrain_Strip$") and not session.offshore and not instance.field
+                or instance.name:match("_Light$") and not instance.field
+                or instance.name == session.sea then private[instance.name] = true end
+        end
+        if not next(private) and not next(field) then return end
+        if parent then stageRoomLights(session, parent, private) end
+        -- Cut maps can ship hidden until their original field script runs.
+        -- Initialize temporary maps once. Later visibility keys belong to the sequence.
+        for _, class in ipairs({"MassiveEnvironmentActor", "StaticMeshActor", "DirectionalLight",
+            "SkyLight", "PointLight", "SpotLight", "RectLight", "ExponentialHeightFog",
+            "SphereReflectionCapture", "BoxReflectionCapture", "PrecomputedLightEnvironmentActor",
+            "PrecomputedBrightnessEnvironmentActor", "VolumetricFogInjectionVolumeActor", "OceanActor"}) do
+            for _, actor in ipairs(FindObjects(class) or {}) do
+                if valid(actor) and (actor.bHidden or session.plan.ambient) then
+                    local path = actor:GetFullName():match(" (/Game/.-)_LevelInstance_%d+%.")
+                    -- Terrain ships hidden and the game's own loader shows it.
+                    -- Other hidden actors in a field map are meant to be hidden.
+                    if class == "MassiveEnvironmentActor" and field[path] and actor.bHidden
+                        and actor:GetWorld() == session.world then
+                        actor:SetActorHiddenInGame(false)
+                    end
+                    -- An offshore set decides when its own ocean appears.
+                    if private[path] and (class ~= "OceanActor" or path == session.sea)
+                        and actor:GetWorld() == session.world then
+                        local hidden = session.plan.ambient == true and path:find("/0001-WORLD/Layout/Lighting/",1,true) ~= nil
+                            and class ~= "SphereReflectionCapture" and class ~= "BoxReflectionCapture"
+                        if actor.bHidden ~= hidden and not (class == "StaticMeshActor" and actor.bHidden and invisibleWall(actor)) then
+                            actor:SetActorHiddenInGame(hidden)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Where baked lights overlap, the one registered first wins, and maps finish
+    -- loading in any order. Register the location's main light, then its
+    -- surroundings, then the smaller areas inside it. An indoor boss arena needs
+    -- those smaller areas before the daylight around the location.
+    function cinema.orderBakedLights(session)
+        local location, owned = session.plan.location, session.ownedLayers or {}
+        local lights, arena = {}, false
+        for map in pairs(owned) do
+            arena = arena or map:find(location .. "_Boss_TimeSet_", 1, true) == 1
+        end
+        for _, actor in ipairs(FindObjects("PrecomputedLightEnvironmentActor") or {}) do
+            if valid(actor) and not actor.bHidden and actor:GetWorld() == session.world then
+                local name = actor:GetFullName()
+                local map = (name:match("/Layout/.-([^/%.]+)%.") or ""):gsub("_LevelInstance_%d+$", "")
+                if owned[map] and map:find("_TimeSet_", 1, true) then
+                    local rank = map:find(location .. "_TimeSet_", 1, true) == 1 and 1
+                        or map:find(location, 1, true) == 1 and (arena and 2 or 3) or (arena and 3 or 2)
+                    table.insert(lights, {actor=actor, rank=rank, name=map .. name:match("[^%.]+$")})
+                end
+            end
+        end
+        if #lights < 2 then return end
+        table.sort(lights, function(a, b)
+            if a.rank ~= b.rank then return a.rank < b.rank end
+            return a.name < b.name
+        end)
+        for _, light in ipairs(lights) do light.actor:SetActorHiddenInGame(true) end
+        for _, light in ipairs(lights) do light.actor:SetActorHiddenInGame(false) end
+    end
+
+    -- Mainland props, particles, and loose debris render independently of
+    -- terrain. Only suppress scenery in unrelated field packages.
+    local function foreignScenery(name, session)
+        local class, region, folder, layer = name:match("^(%S+) /Game/Level/Game/Field/([^/]+)/([^/]+)/([^/%.]+)%.")
+        layer = layer and layer:gsub("_LevelInstance_%d+$","")
+        if not layer or region == session.plan.location or session.ownedLayers[layer] then return false end
+        local prop = class:match("^P_.+_Physics_C$") or class:match("^BG%d.*_C$")
+        if folder == "GridPhys" then
+            return layer:match("_GridPhys_%d+$") and prop
+        end
+        if folder ~= "Layout" then return false end
+        if layer:match("_Effect$") then
+            return class == "EndNiagaraActor" or class == "NiagaraActor" or class == "Emitter"
+        end
+        local mesh = class == "EndEnvironmentStaticMeshActor" or class == "StaticMeshActor" or class == "PrefabStaticMeshActor"
+        if layer:match("_Gimmick$") then
+            return mesh or class == "EndEnvironmentSkeletalMeshActor" or class == "SkeletalMeshActor"
+                or prop or class:match("^Sample.+_C$") or class == "EndFieldActionActorDoor"
+        end
+        return mesh and (layer:match("_Terrain_Strip$") or layer:match("_Light$") or layer:find("_TimeSet_",1,true))
+    end
+
+    local function distanceSquared(a, b)
+        return (a.X-b.X)^2 + (a.Y-b.Y)^2 + (a.Z-b.Z)^2
+    end
+
+    -- Snapshot residents before the sequence spawns its own crowd. Their
+    -- persistent world package has no region, so use the saved field origin.
+    local function offshoreScenery(session)
+        local scenery, residents = {}, {}
+        local origin = session.pawn and session.party[session.pawn:GetAddress()]
+        for _, actor in ipairs(FindObjects("Actor") or {}) do
+            if valid(actor) then
+                local name = actor:GetFullName()
+                local stem = name:match("^EndEnvironmentStaticMeshActor .-/FarLand/([^/%.]+_Terrain)_FarLand%.")
+                if (stem and not session.ownedTerrain[stem]) or foreignScenery(name, session) then
+                    if actor:GetWorld() == session.world and (stem or not actor.bHidden) then
+                        table.insert(scenery, {actor=actor, hidden=actor.bHidden, terrain=stem ~= nil})
+                    end
+                elseif origin then
+                    local kind = name:match("^(%u%u)%d%d%d%d_%S+_C /Game/Level/Game/EndGame%.EndGame")
+                    if kind and (kind:sub(1,1) == "M" or kind == "FA" or kind == "NP" or kind == "VE")
+                        and not actor.bHidden and actor:GetWorld() == session.world then
+                        local at = actor:K2_GetActorLocation()
+                        if distanceSquared(at, origin.at) < 50000^2 then
+                            table.insert(residents, {actor=actor, at=at})
+                        end
+                    end
+                end
+            end
+        end
+        session.scenery, session.residents = scenery, residents
+    end
+
+    -- A global UObject scan stalls the game thread during camera cuts. Query
+    -- the world's actor class list so late streams are still picked up.
+    local function terrainActors(state, controller)
+        if not state.terrainClass then
+            state.terrainClass = FindClass("MassiveEnvironmentActor")
+            state.gameplay = FindObject("/Script/Engine.Default__GameplayStatics")
+        end
+        local actors = {}
+        if valid(state.terrainClass) and valid(state.gameplay) then
+            state.gameplay:GetAllActorsOfClass(controller, state.terrainClass, actors)
+        end
+        return actors
+    end
+
+    -- Field beacons belong to the persistent world's settings, independently
+    -- of the tower meshes. Keep sequence effects and hidden components intact.
+    local function fieldBeacons(session)
+        local entries = {}
+        for _, component in ipairs(FindObjects("NiagaraComponent") or {}) do
+            if valid(component) and component.bVisible and not component.bHiddenInGame
+                and valid(component.Asset) and component.Asset:GetFullName():find(
+                    "/Game/Effect/Resident/Particle/Common/FX_R_Common_Tower_", 1, true) then
+                local owner = component:GetOwner()
+                if valid(owner) and owner:GetWorld() == session.world
+                    and owner:GetFullName():match("^WorldSettings .+:PersistentLevel%.") then
+                    table.insert(entries, {component=component, asset=component.Asset})
+                end
+            end
+        end
+        return entries
+    end
+
+    local function isolateTerrain(state, session, controller)
+        if not session or not (session.player or session.offshore) or not session.ownedTerrain or not next(session.ownedTerrain)
+            or not valid(controller) or not valid(controller.PlayerCameraManager) then return end
+        local camera = controller.PlayerCameraManager:GetCameraLocation()
+        local last = state.lastCamera
+        -- Offshore scenery is isolated for the whole shot. Only a substantial
+        -- relocation needs another streaming pass there.
+        local radius = session.offshore and 50000 or 10000
+        if not last or distanceSquared(camera, last) > radius^2 then
+            state.lastCamera = camera
+            state.streamTicks = 0
+        end
+        -- The engine may load another region after the camera cut. Check again
+        -- as streaming settles without enumerating the world on every frame.
+        state.streamTicks = state.streamTicks + 1
+        local tick = state.streamTicks
+        if tick ~= 1 and tick ~= 3 and tick ~= 7 and tick ~= 15 then return end
+        -- Offshore sets reuse coordinates beneath the mainland. Its low-detail
+        -- meshes can cast shadows even when the full terrain is hidden.
+        state.distant = session.scenery
+        state.residents = session.residents
+        for _, entry in ipairs(tick == 1 and state.residents or {}) do
+            local actor = entry.actor
+            -- Stage the field crowd before the player advances to its first
+            -- camera. Avoid hundreds of reflected calls on that first cut.
+            local remote = not session.player or distanceSquared(entry.at, camera) > 100000^2
+            if remote ~= (entry.suspended == true) and valid(actor) then
+                if session.player then remote = distanceSquared(actor:K2_GetActorLocation(), camera) > 100000^2 end
+                if remote and not actor.bHidden then
+                    actor:SetActorHiddenInGame(true)
+                    entry.suspended = true
+                elseif not remote and entry.suspended then
+                    actor:SetActorHiddenInGame(false)
+                    entry.suspended = false
+                end
+            end
+        end
+        for _, entry in ipairs(state.distant or {}) do
+            if (entry.terrain or not state.propsHidden) and valid(entry.actor) and not entry.actor.bHidden then
+                entry.actor:SetActorHiddenInGame(true)
+            end
+        end
+        state.propsHidden = true
+        for _, actor in ipairs(terrainActors(state, controller)) do
+            if valid(actor) and not actor.bHidden then
+                state.terrainInfo = state.terrainInfo or {}
+                local key = actor:GetAddress()
+                local info = state.terrainInfo[key]
+                if not info or info.actor ~= actor or not valid(info.actor) then
+                    local base, stem = actor:GetFullName():match(" (/Game/Level/Game/Field/[^/]+/Layout/)([^/%.]+_Terrain)_Strip%.")
+                    info = {actor=actor, base=base, stem=stem}
+                    state.terrainInfo[key] = info
+                end
+                local base, stem = info.base, info.stem
+                if session.offshore and stem and not session.ownedTerrain[stem] then
+                    table.insert(state.sky, actor)
+                    actor:SetActorHiddenInGame(true)
+                elseif stem and not session.ownedTerrain[stem] then
+                    -- The main terrain renderer reports zero bounds. Its distant
+                    -- mesh carries the actual bounds even when hidden.
+                    if not valid(info.proxy) then
+                        local far = stem .. "_FarLand"
+                        local proxy = FindObject(base .. "FarLand/" .. far .. "." .. far .. ":PersistentLevel." .. far)
+                        if valid(proxy) and proxy:GetWorld() == session.world then
+                            info.proxy = proxy
+                            info.p, info.e = {X=0,Y=0,Z=0}, {X=0,Y=0,Z=0}
+                            proxy:GetActorBounds(false, info.p, info.e, false)
+                        end
+                    end
+                    if valid(info.proxy) then
+                        local p, e = info.p, info.e
+                        if math.abs(camera.X-p.X) <= e.X and math.abs(camera.Y-p.Y) <= e.Y
+                            and math.abs(camera.Z-p.Z) <= e.Z then
+                            table.insert(state.sky, actor)
+                            actor:SetActorHiddenInGame(true)
+                            print(prefix .. "Suspended overlapping terrain " .. stem .. "\n")
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    -- Rebirth can switch field skies after the camera moves. Leave the
+    -- sequence's own lights, lens tracks, and active lighting scenario alone.
+    local function isolateFieldLighting(state, session, controller)
+        local plan = session and session.plan
+        if not plan then return end
+        local sky = plan.extra:match("(0001%-WORLD_[^,/]+)")
+        local room = plan.mode == "interior" or plan.mode == "arena" and plan.extra:find("_Light",1,true)
+        if not (sky or room or plan.extra:find("Sky_Gimmick",1,true) or plan.extra:find("_TimeSet_Night",1,true)) then return end
+        if not state.lightingClasses then
+            state.lightingClasses = {}
+            state.lightingApi = FindObject("/Script/Engine.Default__GameplayStatics")
+            state.volumes = {}
+            for _, name in ipairs({"DirectionalLight","SkyLight","ExponentialHeightFog","SphereReflectionCapture",
+                "BoxReflectionCapture","PostProcessVolume"}) do
+                local class = FindClass(name)
+                if valid(class) then state.lightingClasses[name] = class end
+            end
+        end
+        if not valid(state.lightingApi) then return end
+        for class, kind in pairs(state.lightingClasses) do
+            local actors = {}
+            state.lightingApi:GetAllActorsOfClass(controller, kind, actors)
+            for _, actor in ipairs(actors) do
+                if valid(actor) and (class == "PostProcessVolume" and actor.bEnabled or class ~= "PostProcessVolume" and not actor.bHidden) then
+                    local name = actor:GetFullName()
+                    local selected = sky and name:find(sky,1,true)
+                    if plan.ambient then
+                        selected = (not sky or selected) and (class == "SphereReflectionCapture" or class == "BoxReflectionCapture")
+                    end
+                    if name:find("/0001-WORLD/Layout/Lighting/", 1, true) and not selected then
+                        if class == "PostProcessVolume" then
+                            table.insert(state.volumes, actor)
+                            actor.bEnabled = false
+                        else
+                            table.insert(state.sky, actor)
+                            actor:SetActorHiddenInGame(true)
+                        end
+                        print(prefix .. "Suspended " .. name .. "\n")
+                    end
+                end
+            end
+        end
+    end
+
     local function hideGameUi(state, controller)
+        if state.cinematic and not state.sky then
+            state.sky = {}
+            local session = cinema.session
+            state.beacons = session and session.beacons
+            for _, entry in ipairs(state.beacons or {}) do
+                local component = entry.component
+                if valid(component) and component.Asset == entry.asset and component.bVisible then
+                    component:SetVisibility(false, false)
+                    entry.suspended = true
+                end
+            end
+        end
+        if state.cinematic then
+            isolateFieldLighting(state, cinema.session, controller)
+        end
+        if state.cinematic then isolateTerrain(state, cinema.session, controller) end
+        if state.cinematic and not state.menu and valid(controller) then
+            local menu = FindObject("/Script/EndGame.Default__EndMenuAPI")
+            if valid(menu) and valid(menu.HideFieldMenu) and valid(menu.ShowFieldMenu)
+                and valid(menu.BPHideNavimap) and valid(menu.BPShowNavimap) then
+                state.menu, state.controller = menu, controller
+                if controller.bShowMouseCursor then
+                    controller.bShowMouseCursor = false
+                    state.cursor = true
+                end
+                menu:HideFieldMenu()
+                menu:BPHideNavimap()
+                local session = cinema.session
+                if session and session.key and CinematicRequest(session.key, "hideMarkers") == 1 then
+                    state.markerKey, state.markerWorld = session.key, session.world
+                end
+                print(prefix .. "Hid field menu and navigation map\n")
+            end
+        end
         local hud = valid(controller) and controller.MyHUD
         if valid(hud) and hud.bShowHUD == true then
             state.huds[hud:GetAddress()] = hud
             hud.bShowHUD = false
         end
+        -- Catalog playback starts in gameplay. Title widget searches traverse every
+        -- loaded object and can stall the game thread for hundreds of milliseconds.
+        if state.cinematic then return end
         hideTitleMenu(state)
         local widgetLibrary = FindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
         local widgetClass = FindObject("/Script/UMG.UserWidget")
@@ -4216,6 +4615,32 @@ if commandPath then
     end
 
     local function restoreGameUi(state)
+        for _, entry in ipairs(state.beacons or {}) do
+            local component = entry.component
+            if entry.suspended and valid(component) and component.Asset == entry.asset then
+                component:SetVisibility(true, false)
+            end
+        end
+        for _, entry in ipairs(state.residents or {}) do
+            if entry.suspended and valid(entry.actor) then entry.actor:SetActorHiddenInGame(false) end
+        end
+        for _, entry in ipairs(state.distant or {}) do
+            if not entry.hidden and valid(entry.actor) then entry.actor:SetActorHiddenInGame(false) end
+        end
+        for _, volume in ipairs(state.volumes or {}) do
+            if valid(volume) then volume.bEnabled = true end
+        end
+        if state.markerKey and valid(state.controller) and state.controller:GetWorld() == state.markerWorld then
+            CinematicRequest(state.markerKey, "showMarkers")
+        end
+        for _, actor in ipairs(state.sky or {}) do
+            if valid(actor) then actor:SetActorHiddenInGame(false) end
+        end
+        if valid(state.menu) and valid(state.controller) then
+            if state.cursor then state.controller.bShowMouseCursor = true end
+            state.menu:ShowFieldMenu(state.controller)
+            state.menu:BPShowNavimap(state.controller)
+        end
         for _, hud in pairs(state.huds) do
             if valid(hud) then hud.bShowHUD = true end
         end
@@ -4232,7 +4657,7 @@ if commandPath then
     end
 
     local liveGameUi
-    local function setPreviewUi(mode, titleOnly)
+    local function setPreviewUi(mode, titleOnly, cinematic)
         assert(mode == "hide" or mode == "show", "Choose hide or show for the game UI")
         if mode == "show" or (liveGameUi and liveGameUi.titleOnly ~= titleOnly) then
             local state = liveGameUi
@@ -4242,8 +4667,14 @@ if commandPath then
         if mode == "show" then return {mode} end
         if not liveGameUi then
             local state = {huds = {}, widgets = {}, expires = os.time() + 15, titleOnly = titleOnly}
+            state.cinematic = cinematic
             local function refresh()
                 if liveGameUi ~= state then return end
+                local session = cinema.session
+                if state.cinematic and session and valid(session.player)
+                    and (session.player:IsPlaying() or session.player:IsPaused()) then
+                    state.expires = os.time() + 15
+                end
                 if os.time() >= state.expires then
                     liveGameUi = nil
                     restoreGameUi(state)
@@ -4253,7 +4684,7 @@ if commandPath then
                 if state.titleOnly then
                     ok, failure = pcall(hideTitleMenu, state)
                 else
-                    ok, failure = pcall(hideGameUi, state, GetPlayerController())
+                    ok, failure = pcall(hideGameUi, state, state.controller or GetPlayerController())
                 end
                 if not ok then
                     liveGameUi = nil
@@ -4284,6 +4715,7 @@ if commandPath then
         manualRig = {}
         local problems = {}
         for _, cleanup in ipairs({
+            cinema.release,
             function() setPreviewUi("show") end,
             studioActions.close,
             resumeStudioScene,
@@ -4305,6 +4737,1581 @@ if commandPath then
         end
         if #problems > 0 then error(table.concat(problems, "; "), 0) end
         return {}
+    end
+
+    -- Full cutscenes use a game sequence player. Never send character preview
+    -- commands or a compacted character timeline to this player.
+    do
+        -- Rebirth's event system owns the actors, camera, field, and script
+        -- state. A bare LevelSequence can advance without any of those bindings.
+        local function findCinematic(session)
+            local controller = GetPlayerController()
+            if not valid(controller) then return end
+            local world = controller:GetWorld()
+            if not valid(world) then return end
+            local match, scene
+            for _, player in ipairs(playingSequences(true)) do
+                local name = sequenceName(player)
+                local id = name:match("(EV_[%w]+_%d+)")
+                local owner = player:GetWorld()
+                if valid(owner) and owner == world
+                    and (name:find("/Cut/Game/", 1, true)
+                        or player:GetFullName():find("EndCinemaSequencePlayer", 1, true))
+                    and (session.target == "current" or id == session.target) then
+                    if match then return nil, "multiple" end
+                    match, scene = player, id
+                end
+            end
+            return match, scene
+        end
+
+        local plans, groups
+        local function stagingPlan(target)
+            if not plans then
+                local file = assert(io.open(poseDirectory .. "/cutscene-levels.tsv", "r"))
+                local scenes, layers, places = {}, {}, {}
+                for line in file:lines() do
+                    local group, names = line:match("^@(%d+)%s+(%S+)")
+                    if group then layers[group] = names end
+                    local folder, members = line:match("^(/Game/%S+)%s+(%S+)")
+                    for name in (members or ""):gmatch("[^,]+") do places[name] = folder .. "/" .. name end
+                    local id, bank, location, index, extra = line:match("^(EV_%w+_%d+)%s+(%S+)%s+(%S+)%s+(%d+)%s+(%S+)")
+                    if id then scenes[id] = {bank=bank, location=location, group=index, extra=extra} end
+                end
+                file:close()
+                local dependencies = assert(io.open(poseDirectory .. "/cutscene-dependencies.tsv", "r"))
+                for line in dependencies:lines() do
+                    local id, mode, packages = line:match("^(EV_%w+_%d+)%s+(%w+)%s+(%S+)")
+                    if id then
+                        local plan = assert(scenes[id], "Uncatalogued dependency " .. id)
+                        plan.ambient = mode == "ambient"
+                        if plan.ambient then mode = "interior" end
+                        plan.mode = mode
+                        if mode == "interior" then
+                            plan.group, plan.extra = "0", packages
+                        elseif mode == "arena" or mode == "overlay" then
+                            plan.extra = plan.extra .. "," .. packages
+                        end
+                    end
+                end
+                dependencies:close()
+                local attachments = assert(io.open(poseDirectory .. "/cutscene-attachments.tsv", "r"))
+                for line in attachments:lines() do
+                    if line:sub(1,1) ~= "#" then
+                        local id, frame, child, parent, socket, visibility =
+                            line:match("^(%S+)%s+(%d+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)$")
+                        local plan = assert(scenes[id], "Invalid cutscene attachment")
+                        plan.props = plan.props or {}
+                        local keys = plan.props[child]
+                        if not keys then
+                            keys = {visibility={}}
+                            for t, v in visibility:gmatch("(%d+)=([01])") do
+                                table.insert(keys.visibility, {frame=tonumber(t), visible=v=="1"})
+                            end
+                            plan.props[child] = keys
+                        end
+                        keys[#keys+1] = {frame=tonumber(frame), parent=parent, socket=socket}
+                    end
+                end
+                attachments:close()
+                local music = assert(io.open(poseDirectory .. "/cutscene-music.tsv", "r"))
+                for line in music:lines() do
+                    local id, frame, name, track, section, mode =
+                        line:match("^(EV_%w+_%d+)%s+(%d+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)$")
+                    if id then
+                        local plan = assert(scenes[id], "Uncatalogued music " .. id)
+                        plan.music = plan.music or {}
+                        table.insert(plan.music, {frame=tonumber(frame), name=name, track=track ~= "-" and track,
+                            section=section ~= "-" and section, mode=mode ~= "-" and mode})
+                    end
+                end
+                music:close()
+                local jumps = assert(io.open(poseDirectory .. "/cutscene-jumps.tsv", "r"))
+                for line in jumps:lines() do
+                    local id, frame, to, other, match, flags =
+                        line:match("^(EV_%w+_%d+)%s+(%d+)%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)$")
+                    if id then
+                        local plan = assert(scenes[id], "Uncatalogued jump " .. id)
+                        local jump = {frame=tonumber(frame), to=tonumber(to), other=tonumber(other),
+                            any=match == "any", flags={}}
+                        for name, value in flags:gmatch("([%w_]+)=([01])") do
+                            table.insert(jump.flags, {name=name, value=value == "1"})
+                        end
+                        plan.jumps = plan.jumps or {}
+                        table.insert(plan.jumps, jump)
+                    end
+                end
+                jumps:close()
+                local fades = assert(io.open(poseDirectory .. "/cutscene-fades.tsv", "r"))
+                for line in fades:lines() do
+                    local id, frame, from, to, frames, color =
+                        line:match("^(EV_%w+_%d+)%s+(%d+)%s+(%S+)%s+(%S+)%s+(%d+)%s+(%a+)$")
+                    if id then
+                        local plan = assert(scenes[id], "Uncatalogued fade " .. id)
+                        plan.fades = plan.fades or {}
+                        table.insert(plan.fades, {frame=tonumber(frame), from=tonumber(from), to=tonumber(to),
+                            frames=tonumber(frames), shade=color == "white" and 1 or 0})
+                    end
+                end
+                fades:close()
+                plans, groups, cinema.folders = scenes, layers, places
+            end
+            return assert(plans[target], "Missing cutscene staging data for " .. target)
+        end
+
+        local function pending(session, ticket)
+            return ticket and CinematicRequest(session.key, "pending", nil, nil, ticket) == 1
+        end
+
+        local function loadInstance(session, name, at)
+            local loader = FindObject("/Script/Engine.Default__LevelStreamingDynamic")
+            assert(valid(loader) and valid(loader.LoadLevelInstance), "No dynamic level loader")
+            local layer = loader:LoadLevelInstance(session.controller, name,
+                at or {X=0,Y=0,Z=0}, {Pitch=0,Yaw=0,Roll=0})
+            assert(valid(layer), "Could not load " .. name)
+            session.instances = session.instances or {}
+            table.insert(session.instances, {name=name, layer=layer})
+        end
+
+        -- Each region is built around its own origin, but the ocean and the
+        -- volumes that cut it away from dry land use world coordinates.
+        local function stageSea(session)
+            local plan = session.plan
+            local origin = ({
+                ["0"] = {-160000, -700000}, -- Open sea, charted with the north
+                ["1"] = {400000, 200000},   -- East
+                ["2"] = {-630000, 480000},  -- West
+                ["3"] = {-160000, -700000}, -- North
+            })[plan.location:sub(1,1)]
+            -- Leave scenes in the current field alone. Enclosed sets and sets
+            -- with a private ocean must not gain a second one.
+            if not session.host or not origin or plan.location:sub(1,4) == "0000"
+                or plan.mode == "interior" or plan.mode == "arena"
+                or session.ownedLayers[plan.location .. "_Sea_Terrain_Strip"] then return end
+            session.sea = "/Game/Level/Game/Field/0001-WORLD/Layout/0001-WORLD_Sea"
+            loadInstance(session, session.sea, {X=-origin[1], Y=-origin[2], Z=0})
+        end
+
+        -- The manifest lists maps kept outside their region's Layout folder.
+        function cinema.mapPath(name)
+            local region = name:match("^(%d%d%d%d%-%u+)_")
+            return cinema.folders[name] or region and "/Game/Level/Game/Field/" .. region .. "/Layout/" .. name
+        end
+
+        function cinema.streamingLevel(session, path)
+            local api = FindObject("/Script/Engine.Default__GameplayStatics")
+            if not valid(api) or not valid(api.GetStreamingLevel) then return nil, false end
+            local layer = api:GetStreamingLevel(session.controller, FName(path))
+            return valid(layer) and layer or nil, true
+        end
+
+        -- Given a short name, Rebirth guesses the folder. A wrong guess still
+        -- reports success and the map never appears, so check that each map
+        -- joined the world and load the others from their exact path.
+        function cinema.mapsArrived(session)
+            for i = #session.expected, 1, -1 do
+                local path = session.expected[i]
+                local layer, known = cinema.streamingLevel(session, path)
+                if known and not layer then
+                    print(prefix.."Loading "..path.." by its full path\n")
+                    loadInstance(session, path)
+                    session.instances[#session.instances].field = true
+                elseif layer and layer.bShouldBeVisible and not layer:IsLevelVisible() then
+                    session.arrival = session.arrival or os.clock()
+                    if os.clock() - session.arrival < 10 then
+                        session.waiting = path
+                        return false
+                    end
+                    print(prefix.."Still waiting for "..path.."\n")
+                end
+                table.remove(session.expected, i)
+            end
+            return true
+        end
+
+        local function stream(session, name, required)
+            -- Some interior sets have no streaming entry in the current field.
+            -- An explicit package path requests an instance owned by this playback.
+            if name:sub(1, 6) == "/Game/" then
+                local layer, known = cinema.streamingLevel(session, name)
+                if CinematicRequest(FName(name:match("[^/]+$")), "loaded") == 1 and (layer or not known) then return end
+                loadInstance(session, name)
+                return
+            end
+            local key = FName(name)
+            -- Collision has no visible part. Far land stands in for a region
+            -- whose terrain is not loaded.
+            local path = not required and not name:find("_Terrain_Grid_",1,true)
+                and not name:match("_FarLand$") and cinema.mapPath(name)
+            if path then table.insert(session.expected, path) end
+            if CinematicRequest(key, "loaded") == 1 then return end
+            local ticket = CinematicRequest(key, "stream")
+            if ticket < 0 then
+                print(prefix.."Skipped "..name.."\n")
+                if session.skipped then table.insert(session.skipped, name) end
+                if required then error("Could not stream " .. name, 0) end
+                return
+            end
+            table.insert(session.levels, key)
+            table.insert(session.tickets, ticket)
+            session.requests[ticket] = name
+        end
+
+        local function stageCast(session)
+            local plan = session.plan
+            local bank = plan.bank == "Resident" and "0000-COMON" or plan.bank
+            local asset = session.target .. "_IDTable"
+            local path = "/Game/Cut/Game/" .. bank .. "/" .. session.target .. "/IDTable/" .. asset .. "." .. asset
+            local data = loadAsset(path, "DataTable")
+            session.castTable, session.cast = data, {}
+            local warmed = 0
+            local loader = FindObject("/Script/EndGame.Default__EndLevelLoader")
+            assert(valid(loader) and valid(loader.FindActorFromWorld), "Missing field actor lookup.")
+            local count = CinematicRequest(session.key, "cast", data)
+            assert(count >= 0, "Unsupported cinematic cast table (" .. count .. ")")
+            -- Large ensembles stream their rigs in batches even after the
+            -- cinematic manager reports ready. Budget one short run-in.
+            session.crowd = count > 60
+            for i = 0, count - 1 do
+                local result, original = CinematicRequest(session.key, "cast", data, nil, i)
+                assert(result >= 0, "Could not stage cast binding " .. i)
+                local actor = result == 1 and loader:FindActorFromWorld(original, 0) or nil
+                local needsSpawn = result == 1 and not valid(actor)
+                local alias
+                -- Moving the possessed party across regions also moves field
+                -- streaming. Bind private cast members in the exchanged layout.
+                if valid(actor) and actor.GetFullName then
+                    local player, variant = actor:GetFullName():match("^(PC%d%d%d%d)_(%d%d)_")
+                    if player then
+                        local _, spec = CinematicRequest(session.key, "castSpec", data, nil, i)
+                        local requested = spec and spec:ToString():match("^"..player.."_(%d%d)_")
+                        local party = session.host and session.party and session.party[actor:GetAddress()]
+                        if requested and (party or actor ~= session.pawn and requested ~= "00" and requested ~= variant) then
+                            needsSpawn = true
+                            alias = FName("cut_"..player.."_"..requested.."_rePoser_"..i)
+                            if party then party.standIn = true end
+                            print(prefix.."Using cinematic cast "..spec:ToString().."\n")
+                        end
+                    end
+                end
+                if needsSpawn then
+                    assert(CinematicRequest(session.key, "spawnCast", data, original, i, alias) == 1,
+                        "Cast changed while preparing " .. session.target)
+                    table.insert(session.cast, {index=i, name=original, alias=alias})
+                    if alias then
+                        session.aliases = session.aliases or {}
+                        session.aliases[original:ToString()] = alias
+                    end
+                    print(prefix .. "Requested cinematic actor " .. original:ToString() .. "\n")
+                end
+                -- Give the texture streamer a head start during loading. Don't
+                -- issue a burst of high-priority requests on the opening frame.
+                if not session.probe and not needsSpawn and valid(actor) and warmed < 12
+                    and valid(actor.PrestreamTextures) then
+                    actor:PrestreamTextures(20, false, 0)
+                    warmed = warmed + 1
+                end
+            end
+            print(prefix .. "Staged " .. #session.cast .. " field bindings from " .. count .. " cast rows\n")
+        end
+
+        local function releaseCast(session)
+            if session.battle then
+                local restored = CinematicRequest(session.key, "restoreBattle", nil, session.territory, 1)
+                if restored ~= 1 then print(prefix .. "Encounter row changed for " .. session.target .. "\n") end
+                session.battle = nil
+            end
+            if session.cameraMask and session.cameraMask > 0 then
+                if valid(session.controller) and session.controller:GetWorld() == session.world then
+                    CinematicRequest(session.key, "restoreCamera", nil, session.region, session.cameraMask)
+                end
+                session.cameraMask = nil
+            end
+            if valid(session.supplement) then
+                CinematicRequest(session.key, "unsupplement", session.supplement, session.region)
+                session.supplement = nil
+            end
+            if not valid(session.castTable) then return end
+            for _, entry in ipairs(session.cast) do
+                local result = CinematicRequest(session.key, "restoreCast", session.castTable, entry.name, entry.index, entry.alias)
+                if result ~= 1 then print(prefix .. "Changed cast row " .. entry.index .. ", leaving it intact\n") end
+            end
+            session.castTable = nil
+        end
+
+        -- A single EndGame world owns the field controller and cinema manager.
+        -- Exchange its rendered layout while leaving collision and logic resident.
+        local function fieldVisual(path, session)
+            local region = path:match("/Field/([^/]+)/Layout/")
+            if not region or region == "0000-COMON" then return false end
+            local leaf = path:match("([^/]+)$")
+            if session.ownedLayers[leaf] or leaf:find("_LevelInstance_",1,true)
+                or path:find("/AutoGenCollision/",1,true) or leaf:find("Collision",1,true) then return false end
+            if path:find("/Layout/Lighting/",1,true) then
+                return session.replaceSky and not leaf:match("_SkySetting$")
+            end
+            return leaf:match("_Terrain_Strip$") or leaf:match("_Terrain_FarLand$")
+                or leaf:match("_Terrain$") or leaf:match("_Light$") or leaf:match("_Emissive$")
+                or leaf:match("_Effect$") or leaf:match("_Gimmick$") or leaf:match("_Sea$")
+                or leaf:find("_TimeSet_",1,true)
+        end
+
+        local function fieldActors(session, restore)
+            local actors = {}
+            local api = FindObject("/Script/Engine.Default__GameplayStatics")
+            api:GetAllActorsOfClass(session.controller, FindClass("Actor"), actors)
+            local total, changed = 0, 0
+            for _, actor in ipairs(actors) do
+                if valid(actor) then
+                    local name = actor:GetFullName()
+                    local path = name:match("^%S+ (/Game/Level/Game/Field/[^%.]+)%.")
+                    if session.paths[path] then
+                        if restore then
+                            local hidden = session.visibility[name]
+                            if hidden ~= nil then
+                                total = total + 1
+                                if hidden ~= actor.bHidden then
+                                    actor:SetActorHiddenInGame(hidden)
+                                    changed = changed + 1
+                                end
+                            end
+                        else
+                            session.visibility[name] = actor.bHidden
+                            total = total + 1
+                        end
+                    end
+                end
+            end
+            print(prefix.."Field actors "..total.." restored "..changed.."\n")
+            return total
+        end
+
+        local function exchangeLayout(session)
+            -- Events without a replacement layout depend on their current field.
+            if session.probe or (session.plan.group == "0" and session.plan.mode ~= "interior") then return end
+            local api = FindObject("/Script/Engine.Default__GameplayStatics")
+            if not valid(api) or not valid(api.GetStreamingLevel) then return end
+            local plan = session.plan
+            session.replaceSky = plan.extra:find("0001-WORLD_",1,true) or (plan.mode=="interior" and not plan.ambient)
+                or plan.extra:find("Sky_Gimmick",1,true) or plan.extra:find("_TimeSet_Night",1,true)
+            session.host, session.paths, session.visibility = {}, {}, {}
+            local seen = {}
+            for _, level in ipairs(FindObjects("Level") or {}) do
+                if valid(level) and level:GetWorld()==session.world then
+                    local path = level:GetFullName():match("^Level (/Game/Level/Game/Field/[^%.]+)%.")
+                    if path and not seen[path] and fieldVisual(path,session) then
+                        seen[path] = true
+                        local layer = api:GetStreamingLevel(session.controller, FName(path))
+                        if valid(layer) and layer:IsLevelLoaded() and layer:IsLevelVisible() then
+                            table.insert(session.host,{path=path,layer=layer})
+                            session.paths[path] = true
+                        end
+                    end
+                end
+            end
+            session.actorCount = fieldActors(session, false)
+            for _, entry in ipairs(session.host) do
+                entry.layer:SetShouldBeVisible(false)
+                entry.layer:SetShouldBeLoaded(false)
+            end
+            print(prefix.."Exchanging "..#session.host.." field layers for "..session.target.."\n")
+        end
+
+        local function layoutReady(session)
+            for _, entry in ipairs(session.host or {}) do
+                if valid(entry.layer) and entry.layer:IsLevelLoaded() then
+                    session.waiting = entry.path
+                    return false
+                end
+            end
+            if session.host then print(prefix.."Field layout unloaded: "..#session.host.." layers\n") end
+            session.isolated = true
+            stageSea(session)
+            return true
+        end
+
+        local function stage(session)
+            if session.staged then return true end
+            local key = session.key
+            if not session.plan then
+                local plan = stagingPlan(session.target)
+                session.plan = plan
+                session.region = FName(plan.bank)
+                if plan.bank ~= "Resident" and CinematicRequest(key, "listed") == 0 then
+                    session.needsBank = true
+                    stream(session, plan.bank .. "_LP", true)
+                end
+                -- The playable field also contains travel volumes and quest logic.
+                -- Exchange visual sublevels only after resolving the complete destination.
+                session.layers, session.ownedTerrain, session.ownedLayers = {}, {}, {}
+                local names = assert(groups[plan.group]) .. "," .. plan.extra
+                local explicit, queued = {}, {}
+                for path in names:gmatch("/Game/[^,]+") do explicit[path:match("[^/]+$")] = true end
+                for name in names:gmatch("[^,]+") do
+                    session.ownedLayers[name:match("[^/]+$")] = true
+                    local stem = name:match("([^/]+_Terrain)_Strip$")
+                    if stem then session.ownedTerrain[stem] = true end
+                    -- A field stream can report success without creating the
+                    -- OceanActor. Give open sea shots a private water surface.
+                    -- Night sets and arenas supply their own surface.
+                    if name == plan.location .. "_Sea_Terrain_Strip" and not explicit[name]
+                        and plan.mode ~= "arena" and not plan.extra:find("_TimeSet_Night", 1, true) then
+                        session.offshore = true
+                        name = "/Game/Level/Game/Field/" .. plan.location .. "/Layout/" .. name
+                    end
+                    -- Both the location and an arena can request the same sky.
+                    -- Dynamic instances do not appear in the field loader's index.
+                    if name ~= "-" and not explicit[name] and not queued[name] then
+                        queued[name] = true
+                        table.insert(session.layers, name)
+                    end
+                end
+                exchangeLayout(session)
+            end
+            if not session.isolated and not layoutReady(session) then return false end
+            for i = #session.tickets, 1, -1 do
+                if pending(session, session.tickets[i]) then
+                    session.waiting = session.requests[session.tickets[i]]
+                    return false
+                end
+                session.tickets[i] = nil
+            end
+            session.waiting = nil
+            if session.needsBank then
+                local path = "/Game/DataObject/Field/" .. session.plan.bank .. "/"
+                for _, label in ipairs({"CutSceneList", "CutSceneListLevel", "CutsceneAssetDataSize", "CutSceneBindActorList"}) do
+                    local obj = FindObject(path .. label .. "." .. label)
+                    if valid(obj) then
+                        local result = CinematicRequest(key, "register", obj, session.region)
+                        assert(result >= 0, "Unsupported cutscene data object " .. label)
+                        if result == 1 then table.insert(session.tables, obj) end
+                    elseif label == "CutSceneList" then return false end
+                end
+                session.needsBank = false
+            end
+            -- Bound outstanding requests even for locations split into hundreds of tiles.
+            while #session.layers > 0 and #session.tickets < 16 do
+                stream(session, table.remove(session.layers), false)
+            end
+            if #session.tickets > 0 or not cinema.mapsArrived(session) then return false end
+            for _, instance in ipairs(session.instances or {}) do
+                if not valid(instance.layer) or not instance.layer:IsLevelVisible() then
+                    session.waiting = instance.name
+                    return false
+                end
+            end
+            if session.needsBank == false and CinematicRequest(key, "listed") == 0 then
+                local path = "/Game/DataObject/Field/" .. session.plan.bank .. "/CutSceneList.CutSceneList"
+                local obj = FindObject(path)
+                assert(valid(obj), "Missing regional cinematic list.")
+                assert(session.plan.mode == "supplement", "Missing registered cutscene " .. session.target)
+                local result = CinematicRequest(key, "supplement", obj, session.region, nil, FName(session.plan.location))
+                assert(result == 1, "Cannot register standalone cutscene (" .. result .. ")")
+                session.supplement = obj
+                print(prefix .. "Loading unlisted sequence package " .. session.target .. "\n")
+            end
+            if not session.probe then
+                local result, territory = CinematicRequest(key, "stageBattle")
+                assert(result >= 0, "Unsupported cinematic encounter record (" .. result .. ")")
+                if result == 1 then
+                    session.battle, session.territory = true, territory
+                    print(prefix .. "Detached encounter " .. (territory and territory:ToString() or "without territory") ..
+                        " for " .. session.target .. "\n")
+                end
+            end
+            if CinematicRequest(key, "loaded") == 0 then
+                stageCast(session)
+                if not session.probe and session.plan.bank ~= "Resident" then
+                    session.cameraMask = CinematicRequest(key, "stageCamera", nil, session.region)
+                    print(prefix .. "Standalone camera transition mask " .. session.cameraMask .. "\n")
+                end
+                session.loadTicket = CinematicRequest(key, "load")
+                assert(session.loadTicket >= 0, "Rebirth could not load this scene.")
+                session.ownsStream = true
+            end
+            session.staged = true
+            print(prefix .. "Staged " .. session.target .. " in " .. session.plan.location ..
+                " with " .. (#session.levels + #(session.instances or {})) .. " streamed levels and " ..
+                #session.tables .. " regional tables\n")
+            return true
+        end
+
+        local function rememberParty(session)
+            local pawn = session.controller.Pawn
+            if not valid(pawn.K2_GetActorLocation) then return end
+            local anchor = pawn:K2_GetActorLocation()
+            session.party = {}
+            local function remember(actor)
+                if not valid(actor) or actor:GetWorld() ~= session.world or not valid(actor.CharacterMovement) then return end
+                local at = actor:K2_GetActorLocation()
+                if (at.X-anchor.X)^2 + (at.Y-anchor.Y)^2 + (at.Z-anchor.Z)^2 > 5000^2 then return end
+                session.party[actor:GetAddress()] = {actor=actor, at=at, rotation=actor:K2_GetActorRotation(), hidden=actor.bHidden}
+            end
+            remember(pawn)
+            for _, mesh in ipairs(FindObjects("SkeletalMeshComponent") or {}) do
+                if valid(mesh) and valid(mesh.SkeletalMesh)
+                    and mesh.SkeletalMesh:GetFullName():find("/Game/Character/Player/",1,true) then
+                    remember(mesh:GetOwner())
+                end
+            end
+            session.pawn = pawn
+            print(prefix .. string.format("Playback origin %.0f %.0f %.0f\n", anchor.X, anchor.Y, anchor.Z))
+        end
+
+        local function restorePartyPositions(session)
+            if not session.party or session.controller.Pawn ~= session.pawn then return end
+            for _, saved in pairs(session.party) do
+                local actor, at = saved.actor, saved.at
+                if valid(actor) and actor:GetWorld() == session.world then
+                    local now = actor:K2_GetActorLocation()
+                    if (now.X-at.X)^2 + (now.Y-at.Y)^2 + (now.Z-at.Z)^2 > 5^2 then
+                        if valid(actor.CharacterMovement) then actor.CharacterMovement:StopMovementImmediately() end
+                        local moved = actor:K2_SetActorLocationAndRotation(at, saved.rotation, false, nil, true)
+                        print(prefix .. string.format("Return from %.0f %.0f %.0f (%s)\n", now.X,now.Y,now.Z,tostring(moved)))
+                    end
+                end
+            end
+        end
+
+        local function requestField(session)
+            if not session.host then return true end
+            if session.purging then return false end
+            local api = FindObject("/Script/Engine.Default__GameplayStatics")
+            local ready, shown = true, 0
+            for _, entry in ipairs(session.host) do
+                -- Streaming around a remote camera can replace a level handle.
+                local layer = api:GetStreamingLevel(session.controller, FName(entry.path))
+                if not valid(layer) then layer = entry.layer end
+                if valid(layer) then
+                    if not layer:IsLevelLoaded() then layer:SetShouldBeLoaded(true) end
+                    if not layer:IsLevelVisible() then
+                        layer:SetShouldBeVisible(true)
+                        ready = false
+                    else
+                        shown = shown + 1
+                    end
+                end
+            end
+            return ready, shown
+        end
+
+        -- The game purges unloaded levels about once a minute. Asking for the
+        -- field sooner revives the old copy, whose scenery loses its fine
+        -- detail after a few rounds. Purge it first so a fresh copy loads.
+        local function reloadField(session)
+            local system = session.host and FindObject("/Script/Engine.Default__KismetSystemLibrary")
+            if not valid(system) or not valid(system.CollectGarbage) then
+                requestField(session)
+                return
+            end
+            session.purging = true
+            system:CollectGarbage()
+            Delay(100, function() RunOnGameThread(function()
+                session.purging = nil
+                if valid(session.controller) and session.controller:GetWorld() == session.world then
+                    requestField(session)
+                end
+            end) end)
+        end
+
+        -- Match the game's Reset Camera button. A remote final shot can leave
+        -- the field camera behind a wall or facing away from the player.
+        local function resetFieldCamera(session)
+            local controller = session.controller
+            if not session.started or not valid(controller) or controller:GetWorld() ~= session.world then return end
+            local pawn, manager = controller.Pawn, controller.PlayerCameraManager
+            if not valid(pawn) or pawn ~= session.pawn or not valid(manager) then return end
+            local ok, result = pcall(function()
+                return CinematicRequest(session.key, "resetCamera", manager, nil,
+                    math.floor(pawn:K2_GetActorRotation().Yaw * 100 + 0.5))
+            end)
+            print(prefix .. (ok and result == 1 and "Field camera reset" or "Field camera left as is") .. "\n")
+        end
+
+        local function restoreLayout(session)
+            if not session.host then
+                cinema.music.clear(session)
+                resetFieldCamera(session)
+                print(prefix .. "Released " .. session.target .. "\n")
+                cinema.releasing = nil
+                return
+            end
+            -- The field returns one layer at a time, for 20 seconds or more after
+            -- a large scene. Leaving early would keep its scenery hidden, and the
+            -- next scene would save that as normal. Give up only when it stalls.
+            local deadline, progress = os.time() + 30, 0
+            local function advanced(amount)
+                if amount > progress then deadline, progress = os.time() + 30, amount end
+            end
+            local function finish()
+                if not valid(session.controller) or session.controller:GetWorld() ~= session.world then
+                    cinema.releasing = nil
+                    return
+                end
+                local ready, shown = requestField(session)
+                advanced(shown or 0)
+                if not ready and os.time() < deadline then
+                    Delay(100, function() RunOnGameThread(finish) end)
+                    return
+                end
+                local count = fieldActors(session, true)
+                advanced(#session.host + count)
+                if count < session.actorCount and os.time() < deadline then
+                    Delay(500, function() RunOnGameThread(finish) end)
+                    return
+                end
+                if not ready or count < session.actorCount then
+                    print(prefix.."Field restore incomplete "..count.."/"..session.actorCount.."\n")
+                end
+                if session.party and session.controller.Pawn == session.pawn then
+                    for _, saved in pairs(session.party) do
+                        local actor = saved.actor
+                        if valid(actor) and actor:GetWorld()==session.world and saved.hidden~=nil
+                            and actor.bHidden~=saved.hidden then actor:SetActorHiddenInGame(saved.hidden) end
+                    end
+                end
+                cinema.music.clear(session)
+                resetFieldCamera(session)
+                print(prefix .. "Released " .. session.target .. "\n")
+                cinema.releasing = nil
+            end
+            finish()
+        end
+
+        local function unload(session)
+            local combatHandoff = session.cameraMask == 2 or session.cameraMask == 3
+            restorePartyPositions(session)
+            if session.ownsStream then
+                session.ownsStream = nil
+                session.releaseTicket = CinematicRequest(session.key, "release")
+            end
+            local function cleanup()
+                if not valid(session.controller) or session.controller:GetWorld() ~= session.world then
+                    releaseCast(session)
+                    cinema.releasing = nil
+                    return
+                end
+                if pending(session, session.releaseTicket) then
+                    Delay(100, function() RunOnGameThread(cleanup) end)
+                    return
+                end
+                if session.started and session.party and not session.settled then
+                    session.settled = true
+                    restorePartyPositions(session)
+                    Delay(750, function() RunOnGameThread(cleanup) end)
+                    return
+                end
+                restorePartyPositions(session)
+                releaseCast(session)
+                for i = #session.tables, 1, -1 do
+                    local obj = session.tables[i]
+                    if valid(obj) then CinematicRequest(session.key, "unregister", obj, session.region) end
+                end
+                -- A level can still report loaded after unstream was requested.
+                -- Don't let the next session borrow a departing regional table.
+                local departing = {}
+                for _, instance in ipairs(session.instances or {}) do
+                    local layer = instance.layer
+                    if valid(layer) then
+                        layer:SetShouldBeVisible(false)
+                        layer:SetShouldBeLoaded(false)
+                        if valid(layer.SetIsRequestingUnloadAndRemoval) then
+                            layer:SetIsRequestingUnloadAndRemoval(true)
+                        end
+                    end
+                end
+                for i = #session.levels, 1, -1 do
+                    local ticket = CinematicRequest(session.levels[i], "unstream")
+                    if ticket >= 0 then table.insert(departing, ticket) end
+                end
+                local function drained()
+                    if valid(session.controller) and session.controller:GetWorld() == session.world then
+                        for i = #departing, 1, -1 do
+                            if pending(session, departing[i]) then
+                                Delay(100, function() RunOnGameThread(drained) end)
+                                return
+                            end
+                            departing[i] = nil
+                        end
+                        -- A combat handoff can move the pawn again as field collision returns.
+                        -- Only correct a drop at the original spot, never follow a departing player.
+                        if session.started and session.party and combatHandoff
+                            and valid(session.pawn) and session.controller.Pawn == session.pawn then
+                            local saved = session.party[session.pawn:GetAddress()]
+                            if saved then
+                                local now, at = session.pawn:K2_GetActorLocation(), saved.at
+                                local near = (now.X-at.X)^2 + (now.Y-at.Y)^2 < 100^2
+                                session.checks = (session.checks or 0) + 1
+                                if near and now.Z < at.Z - 50 then restorePartyPositions(session) end
+                                if near and session.checks < 7 then
+                                    Delay(500, function() RunOnGameThread(drained) end)
+                                    return
+                                end
+                                print(prefix .. string.format("Field position %.0f %.0f %.0f\n", now.X, now.Y, now.Z))
+                            end
+                        end
+                    end
+                    restoreLayout(session)
+                end
+                drained()
+            end
+            cleanup()
+        end
+
+        -- Runtime actor names can have a different numeric suffix from the
+        -- catalog ID. Match the active sequence player when available.
+        local function sceneActor(session, actor)
+            if not valid(actor) or actor:GetWorld() ~= session.world then return false end
+            if valid(actor.SequencePlayer) then return actor.SequencePlayer == session.player end
+            return actor:GetFullName():match("[^%.]+$") == session.target
+        end
+
+        -- Constraint and bind events can be skipped by a jump. Restore the
+        -- destination socket and visibility without firing intervening events.
+        local function restoreProps(session, frame)
+            local props = session.plan.props
+            session.nextProp = nil
+            if not props then return end
+            local loader = FindObject("/Script/EndGame.Default__EndLevelLoader")
+            if not valid(loader) then return end
+            local function resolve(name)
+                local key = session.aliases and session.aliases[name] or FName(name)
+                local actor = loader:FindActorFromWorld(key, 0)
+                if valid(actor) and valid(actor.RootComponent) and actor:GetWorld() == session.world then
+                    return actor
+                end
+            end
+            local time = (frame - session.first) * 30 / session.fps + 0.0001
+            local function latest(keys, follow)
+                local key
+                for _, candidate in ipairs(keys) do
+                    if candidate.frame > time then
+                        if follow then
+                            local nextFrame = session.first + math.ceil(candidate.frame * session.fps / 30)
+                            session.nextProp = math.min(session.nextProp or nextFrame, nextFrame)
+                        end
+                        break
+                    end
+                    key = candidate
+                end
+                return key
+            end
+            local function note(name, state)
+                session.propState = session.propState or {}
+                if session.propState[name] ~= state then
+                    session.propState[name] = state
+                    print(prefix .. "Cinematic prop " .. name .. " " .. state .. "\n")
+                end
+            end
+            for name, keys in pairs(props) do
+                local private = name:sub(1,4) == "cut_"
+                local key = latest(keys, private)
+                local prop = resolve(name)
+                if prop and valid(prop.K2_AttachToComponent) then
+                    local current = prop:GetAttachParentActor()
+                    local layout = sceneActor(session, current) and current or nil
+                    if layout then session.sceneActor = layout end
+                    local owner = key and key.socket ~= "None" and resolve(key.parent) or nil
+                    local component = owner and (owner.Mesh or owner.SkeletalMeshComponent)
+                    local socket = prop.RootComponent:GetAttachSocketName():ToString()
+                    -- Props without a transform track can start completely
+                    -- unparented. Only accept those from the private cast.
+                    local owned = layout ~= nil or (private and not valid(current))
+                    if not owned and valid(current) then
+                        for _, binding in ipairs(keys) do
+                            if socket == binding.socket and current == resolve(binding.parent) then
+                                owned = private or sceneActor(session, current:GetAttachParentActor())
+                                break
+                            end
+                        end
+                    end
+                    local bound = owner and owner == current and socket == key.socket
+                    if owned and valid(component) and not bound then
+                        local anchor = FName(key.socket)
+                        if component:DoesSocketExist(anchor) then
+                            prop:K2_AttachToComponent(component, anchor, 2, 2, 0, false)
+                            bound = prop:GetAttachParentActor() == owner
+                                and prop.RootComponent:GetAttachSocketName():ToString() == key.socket
+                            if not bound then note(name, "could not bind to " .. key.parent .. "." .. key.socket) end
+                        else
+                            note(name, "missing socket " .. key.socket)
+                        end
+                    elseif owned and valid(current) and not layout and (not key or key.socket == "None") then
+                        local parent = current:GetAttachParentActor()
+                        if not sceneActor(session, parent) then parent = session.sceneActor end
+                        if sceneActor(session, parent) and valid(parent.LayoutOffsetComponent) then
+                            prop:K2_AttachToComponent(parent.LayoutOffsetComponent, FName("None"), 0, 0, 0, false)
+                        end
+                    elseif private and key and key.socket ~= "None" and not owned then
+                        note(name, "already controlled by " .. current:GetFullName())
+                    elseif private and key and key.socket ~= "None" and not valid(component) then
+                        note(name, "waiting for " .. key.parent)
+                    end
+                    if private and owned then
+                        local state = latest(keys.visibility, true)
+                        if state and (bound or not state.visible) and prop.bHidden == state.visible then
+                            prop:SetActorHiddenInGame(not state.visible)
+                        end
+                    end
+                elseif private and key then
+                    note(name, "waiting for cast binding")
+                end
+            end
+        end
+
+        local function saveTick(session, item, component)
+            session.extraSettings = session.extraSettings or {}
+            local id = item:GetAddress()
+            local saved = session.extraSettings[id]
+            if not saved then
+                saved = {part=item, component=component, owner=component and item:GetOwner() or item}
+                if component then saved.enabled = item:IsComponentTickEnabled()
+                else saved.enabled = item:IsActorTickEnabled() end
+                session.extraSettings[id] = saved
+            end
+            return saved
+        end
+
+        -- The game puts an actor to sleep when it leaves a shot and wakes it
+        -- when it returns. A jump can restore its visibility without the wake
+        -- event, so it glides through the scene in one frozen pose. The body
+        -- mesh always ticks while it is on screen, unlike the actor itself.
+        local function wake(session, entry)
+            local actor, body = entry.actor, entry.body
+            if body == nil then
+                if valid(actor) then
+                    body = actor.Mesh
+                    if not valid(body) then body = actor.SkeletalMeshComponent end
+                end
+                body = valid(body) and body or false
+                entry.body = body
+                entry.isAwake = body and body.IsComponentTickEnabled
+            end
+            if not body then return end
+            -- Reflected calls add up across a crowd. This one query settles
+            -- almost every check, and fails if the mesh has been destroyed.
+            local ok, awake = pcall(entry.isAwake, body)
+            if not ok then entry.body = false end
+            if not ok or awake or not valid(actor) or actor.bHidden or not body.bVisible or body.bHiddenInGame then return end
+            for _, part in ipairs(actor:K2_GetComponentsByClass(session.componentClass)) do
+                local tick = valid(part) and part.PrimaryComponentTick
+                if tick and tick.bCanEverTick and tick.bStartWithTickEnabled and not part:IsComponentTickEnabled() then
+                    saveTick(session, part, true)
+                    part:SetComponentTickEnabled(true)
+                end
+            end
+            if not actor:IsActorTickEnabled() then
+                saveTick(session, actor, false)
+                actor:SetActorTickEnabled(true)
+            end
+            session.woken = (session.woken or 0) + 1
+        end
+
+        local function watchCast(session, settled)
+            session.watch, session.watched = {}, 0
+            local scene = session.sceneActor
+            if not valid(scene) or not sceneActor(session, scene) then
+                scene = nil
+                for _, actor in ipairs(FindObjects("EndCinemaSequenceActor") or {}) do
+                    if sceneActor(session, actor) then scene = actor; break end
+                end
+                session.sceneActor = scene
+            end
+            if not scene or not valid(scene.GetAttachedActors) then return end
+            local cast = {}
+            scene:GetAttachedActors(cast, true)
+            -- Props in a character's hands are attached one level down.
+            if settled then session.carried = {} end
+            for _, actor in ipairs(cast) do
+                table.insert(session.watch, {actor=actor})
+                if settled and valid(actor) and not actor.bHidden then
+                    local held = {}
+                    actor:GetAttachedActors(held, true)
+                    for _, prop in ipairs(held) do table.insert(session.carried, prop) end
+                end
+            end
+            for _, prop in ipairs(session.carried or {}) do table.insert(session.watch, {actor=prop}) end
+        end
+
+        -- Check everyone after a seek. During playback, check a few per tick so
+        -- a large ensemble does not stall a frame.
+        local function wakeShot(session, settled)
+            session.componentClass = session.componentClass or FindClass("ActorComponent")
+            session.wakeTicks = (session.wakeTicks or 0) + 1
+            local ok, message = pcall(function()
+                if settled or not session.watch or session.wakeTicks % 300 == 0 then watchCast(session, settled) end
+                local count = #session.watch
+                for _ = 1, settled and count or math.min(5, math.ceil(count / 12)) do
+                    session.watched = session.watched % count + 1
+                    wake(session, session.watch[session.watched])
+                end
+            end)
+            if not ok and session.wakeError ~= message then
+                session.wakeError = message
+                print(prefix .. "Cast wake failed: " .. tostring(message) .. "\n")
+            end
+        end
+
+        -- When a modular extra leaves a shot, the game can stop its head
+        -- mesh while the clothing still ticks. Re-enable just the active
+        -- scene's visible parts and rebuild their render state after the jump.
+        local function refreshExtras(session)
+            if not session.extras then
+                session.extras = {}
+                for _, actor in ipairs(FindObjects("EndModularCharacter") or {}) do
+                    if valid(actor) and actor:GetWorld() == session.world then
+                        session.extras[#session.extras+1] = actor
+                    end
+                end
+            end
+            for _, actor in ipairs(session.extras) do
+                if valid(actor) and not actor.bHidden and sceneActor(session, actor:GetAttachParentActor()) then
+                    local head = actor.Mesh
+                    if valid(head) and head.bVisible and not head.bHiddenInGame then
+                        if not head:IsComponentTickEnabled()
+                            or session.extraSettings and session.extraSettings[head:GetAddress()] then
+                            for _, part in pairs({head, actor.HairMesh, actor.OptionalAttachMesh0, actor.OptionalAttachMesh1}) do
+                                if valid(part) and part.bVisible and not part.bHiddenInGame then
+                                    local saved = saveTick(session, part, true)
+                                    if saved.tick == nil then
+                                        saved.tick, saved.optimize = part.VisibilityBasedAnimTickOption, part.bEnableUpdateRateOptimizations
+                                    end
+                                    part.VisibilityBasedAnimTickOption = 0
+                                    part.bEnableUpdateRateOptimizations = false
+                                    part:SetComponentTickEnabled(true)
+                                end
+                            end
+                        end
+                        head:SetVisibility(false, false)
+                        head:SetVisibility(true, false)
+                    end
+                end
+            end
+        end
+
+        local function restoreShot(session, frame, settled)
+            if not session.key then return end
+            local ok, message = pcall(restoreProps, session, frame)
+            if not ok then print(prefix .. "Prop seek failed: " .. tostring(message) .. "\n") end
+            if settled then
+                ok, message = pcall(refreshExtras, session)
+                if not ok then print(prefix .. "Cast refresh failed: " .. tostring(message) .. "\n") end
+            end
+            if settled then wakeShot(session, true) end
+        end
+
+        -- The sequence only fires "play this track" events. The game's music
+        -- player then runs on its own clock, so it ignores pauses and seeks.
+        cinema.music = (function()
+            local music, bgm = {}, {}
+            local function connect()
+                if valid(bgm.slot) and valid(bgm.control) then return true end
+                bgm.statics = FindObject("/Script/SQEXSEAD.Default__SQEXSEADStatics")
+                bgm.api = FindObject("/Script/EndGame.Default__EndFieldAPI")
+                bgm.story = FindObject("/Script/EndDataBase.Default__EndDataBaseDataBaseAPI")
+                if not valid(bgm.statics) or not valid(bgm.api) or not valid(bgm.story) then return false end
+                for key, class in pairs({slot="SQEXSEADBGMSlot", control="SQEXSEADBGMSlotController"}) do
+                    bgm[key] = nil
+                    for _, object in ipairs(FindObjects(class) or {}) do
+                        if valid(object) and not object:GetFullName():find("Default__", 1, true) then bgm[key] = object end
+                    end
+                end
+                return valid(bgm.slot) and valid(bgm.control)
+            end
+            -- Music must never interrupt playback or stay held after an error.
+            local function guard(fn)
+                return function(session, ...)
+                    local ok, message = pcall(fn, session, ...)
+                    if ok then return end
+                    print(prefix .. "Cutscene music: " .. tostring(message) .. "\n")
+                    session.musicMoved, session.musicDue = nil, nil
+                    if session.musicHeld then
+                        session.musicHeld = nil
+                        pcall(function() bgm.statics:ResumeBGM_OptionalFade(0.0) end)
+                    end
+                end
+            end
+            local function cues(session)
+                if session.cues == nil then
+                    local ok, plan = pcall(stagingPlan, session.scene)
+                    session.cues = ok and plan.music or false
+                    session.jumps = ok and plan.jumps or {}
+                end
+                return session.cues
+            end
+            -- Some scenes skip shots by story flag while their music plays on.
+            -- List the shots that playback skips on its way to this frame.
+            local function skipped(session, frame)
+                local list, at = {}, 0
+                for _, jump in ipairs(session.jumps) do
+                    if jump.frame >= at and jump.frame < frame then
+                        local match = not jump.any or #jump.flags == 0
+                        for _, flag in ipairs(jump.flags) do
+                            local met = bgm.story:IsStoryFlag(FName(flag.name)) == flag.value
+                            if jump.any then match = match or met else match = match and met end
+                        end
+                        local to = jump.other
+                        if match then to = jump.to end
+                        -- A destination inside a skipped shot keeps timeline time.
+                        if to and to <= frame then
+                            list[#list+1] = {from=jump.frame, to=to}
+                            at = to
+                        end
+                    end
+                end
+                return list
+            end
+            -- The last cue that playback reaches, and how long it has been playing.
+            local function cueAt(session, frame)
+                local cue
+                local skips = skipped(session, frame)
+                for _, entry in ipairs(cues(session)) do
+                    local reached = entry.frame <= frame
+                    for _, skip in ipairs(skips) do
+                        if entry.frame > skip.from and entry.frame < skip.to then reached = false end
+                    end
+                    if reached then cue = entry end
+                end
+                if not cue then return end
+                local elapsed = frame - cue.frame
+                for _, skip in ipairs(skips) do
+                    if skip.from >= cue.frame then elapsed = elapsed - (skip.to - skip.from) end
+                end
+                return cue, elapsed / session.fps
+            end
+            local function loadedTrack(cue)
+                local track = FindObject("/Game/Sound/BGM/" .. cue.track .. "." .. cue.track)
+                local loaded = valid(bgm.slot.BGM_) and bgm.slot.BGM_.Sound_
+                return track, valid(track) and valid(loaded) and loaded:GetFullName() == track:GetFullName()
+            end
+            local function request(session, cue)
+                -- Layer 1 belongs to cutscenes. Without a cue, the field's own
+                -- music plays through. Repeating a request changes nothing.
+                local name = cue and cue.name or "None"
+                if not session.musicDue or session.musicDue.name ~= name then
+                    bgm.api:PlayBGM(1, FName(name), 0.0, 0.0, false)
+                end
+                if session.musicDue then session.musicDue.name = name end
+            end
+            -- Holds are counted by the game, so each one needs one resume.
+            local function resume(session)
+                session.musicDue = nil
+                if not session.musicHeld then return end
+                session.musicHeld = nil
+                bgm.statics:ResumeBGM_OptionalFade(0.0)
+            end
+
+            music.hold = guard(function(session, moved)
+                if moved then session.musicMoved, session.musicDue = true, nil end
+                if session.musicHeld or not connect() then return end
+                bgm.statics:SuspendBGM_OptionalFade(0.0)
+                session.musicHeld = true
+            end)
+
+            -- Load the destination's track while the scene is still paused. A new
+            -- section of the loaded track would start playing despite the hold.
+            music.prepare = guard(function(session, frame)
+                if not session.musicHeld or not cues(session) or not connect() then return end
+                if bgm.control:IsPlaying() then bgm.control:Stop() end
+                local cue = cueAt(session, frame)
+                if cue and cue.track and select(2, loadedTrack(cue)) then return end
+                request(session, cue)
+            end)
+
+            -- Called on every tick until the right track is in the slot.
+            music.play = guard(function(session, now)
+                if not session.musicHeld then return end
+                if not session.musicMoved or not cues(session) or not connect() then
+                    session.musicMoved = nil
+                    return resume(session)
+                end
+                local due = session.musicDue
+                if not due then
+                    due = {deadline=os.time() + 2}
+                    session.musicDue = due
+                end
+                local frame = timelineFrame(session.player:GetCurrentTime())
+                local cue, elapsed = cueAt(session, frame)
+                request(session, cue)
+                local track, ready
+                if cue and cue.track then
+                    track, ready = loadedTrack(cue)
+                    if not ready and not now and os.time() < due.deadline then return end
+                end
+                session.musicMoved = nil
+                resume(session)
+                if not valid(track) or cue.track == "bgm_silence" then return end
+                -- A playing track ignores seeks, and Set starts it over. This
+                -- order in a single tick starts it at the requested time.
+                local control = bgm.control
+                control:SetStopFadeOutTime(0.0)
+                control:Stop()
+                control:Set(track)
+                if cue.section then control:SetSectionByName(FName(cue.section)) end
+                if cue.mode and cue.mode ~= "Mode0" then control:SetModeByName(FName(cue.mode)) end
+                control:SetSeekTime(elapsed)
+                control:Play()
+            end)
+
+            -- A catalog scene has no next event to replace its track, which
+            -- would otherwise keep playing in the field.
+            music.clear = guard(function(session)
+                if session.key and session.started and session.scene and cues(session) and connect() then
+                    bgm.api:PlayBGM(1, FName("None"), 0.0, 0.0, false)
+                end
+            end)
+
+            function music.release(session)
+                if session.key then music.clear(session)
+                elseif session.musicMoved and valid(session.player) then music.play(session, true) end
+                guard(resume)(session)
+            end
+            return music
+        end)()
+
+        -- Fades to black and white are events. A jump can skip the one that
+        -- clears the screen, or repeat the one that covers it, so match the
+        -- overlay to the timeline. Only adjust an overlay the game created.
+        function cinema.fade(session, frame, resume)
+            local overlay = "CutScene_FadeCtrl"
+            local ok, plan = pcall(stagingPlan, session.scene)
+            local menu = FindObject("/Script/EndGame.Default__EndMenuAPI")
+            if not ok or not plan.fades or not valid(menu) or not valid(menu.IsFadeFilter)
+                or not valid(menu.ChangeFadeFilter) or not valid(menu.RemoveFadeFilter)
+                or not menu:IsFadeFilter(overlay) then return end
+            local cue
+            for _, fade in ipairs(plan.fades) do
+                if fade.frame > frame then break end
+                cue = fade
+            end
+            local done = cue and (cue.frames == 0 and 1 or math.min(1, (frame - cue.frame) / cue.frames)) or 1
+            local amount = cue and cue.from + (cue.to - cue.from) * done or 0
+            if done == 1 and amount <= 0 then
+                menu:RemoveFadeFilter(overlay, 0)
+                return
+            end
+            local function shade(alpha) return {R=cue.shade, G=cue.shade, B=cue.shade, A=alpha} end
+            menu:ChangeFadeFilter(overlay, shade(amount), 0.0, false, false)
+            if resume and done < 1 then
+                menu:ChangeFadeFilter(overlay, shade(cue.to), (1 - done) * cue.frames / session.fps, cue.to <= 0, false)
+            end
+        end
+
+        local function finishSeek(session)
+            session.pendingSeek = nil
+            local player, rate = session.player, session.seekRate
+            session.seekRate = nil
+            if rate and valid(player) and sequenceName(player) == session.name then
+                player:SetPlayRate(rate)
+            end
+        end
+
+        function cinema.release()
+            local session = cinema.session
+            cinema.session = nil
+            if not session then return end
+            scrubSession = nil
+            local player = session.player
+            finishSeek(session)
+            cinema.music.release(session)
+            for _, saved in pairs(session.extraSettings or {}) do
+                if valid(saved.part) then
+                    if saved.tick ~= nil then
+                        saved.part.VisibilityBasedAnimTickOption = saved.tick
+                        saved.part.bEnableUpdateRateOptimizations = saved.optimize
+                    end
+                    -- A visible field actor must stay awake. The event which
+                    -- the seek skipped will not run again after release.
+                    if not saved.enabled and valid(saved.owner) and saved.owner.bHidden then
+                        if saved.component then saved.part:SetComponentTickEnabled(false)
+                        else saved.part:SetActorTickEnabled(false) end
+                    end
+                end
+            end
+            if session.woken then
+                print(prefix .. "Woke " .. session.woken .. " cast members after seeking " .. session.target .. "\n")
+            end
+            if player and sequence == player then sequence, sequencePaused = nil, false end
+            if session.key then
+                if not valid(session.controller) or not valid(session.world)
+                    or session.controller:GetWorld() ~= session.world then releaseCast(session); return end
+                cinema.releasing = true
+                reloadField(session)
+                if session.started then
+                    local function finish()
+                        if not valid(session.world) or not valid(session.controller)
+                            or session.controller:GetWorld() ~= session.world then
+                            releaseCast(session)
+                            cinema.releasing = nil
+                            return
+                        end
+                        -- An early release can come before the scene's player appears, or
+                        -- while it is still starting. Left alone, it would play to the end.
+                        local late = findCinematic(session)
+                        if valid(late) then late:Stop() end
+                        if CinematicRequest(session.key, "ended") == 1 or CinematicRequest(session.key, "actor") == 0 then
+                            unload(session)
+                        elseif os.time() < session.releaseDeadline then
+                            Delay(100, function() RunOnGameThread(finish) end)
+                        else
+                            restoreLayout(session)
+                            releaseCast(session)
+                            print(prefix .. "Rebirth still owns " .. session.target .. ", leaving active levels loaded\n")
+                        end
+                    end
+                    local combatHandoff = session.cameraMask == 2 or session.cameraMask == 3
+                    local function returnToField()
+                        if valid(session.controller) and session.controller:GetWorld() == session.world and
+                            valid(player) and sequenceName(player) == session.name then
+                            if combatHandoff then restorePartyPositions(session) end
+                            if player:IsPlaying() or player:IsPaused() then player:Stop() end
+                            if session.restoreEnd and valid(player) then player.PlaybackSettings.bPauseAtEnd = false end
+                            if combatHandoff then restorePartyPositions(session) end
+                        end
+                        session.releaseDeadline = os.time() + 60
+                        finish()
+                    end
+                    if combatHandoff and session.party and valid(player) and sequenceName(player) == session.name then
+                        local function detach()
+                            if valid(player) and sequenceName(player) == session.name then
+                                if session.first and player:IsPaused() then player:Play() end
+                                if session.first and player:IsPlaying() then jumpToFrame(player, session.first) end
+                                if player:IsPlaying() then player:Pause() end
+                            end
+                            if valid(session.controller) and session.controller:GetWorld() == session.world then
+                                restorePartyPositions(session)
+                            end
+                            Delay(150, function() RunOnGameThread(returnToField) end)
+                        end
+                        -- An early stop can leave the field camera tracking a remote
+                        -- combatant. Let the sequence finish its camera handoff first.
+                        -- Only a replaced entrance AND exit need this reset. With
+                        -- an ordinary entrance the engine can replay the event.
+                        if session.cameraMask == 3 and session.restoreEnd and session.last
+                            and timelineFrame(player:GetCurrentTime()) < session.last - 1 then
+                            if player:IsPaused() then player:Play() end
+                            if player:IsPlaying() then jumpToFrame(player, session.last - 2) end
+                            Delay(180, function() RunOnGameThread(detach) end)
+                        else
+                            detach()
+                        end
+                    else
+                        returnToField()
+                    end
+                else
+                    unload(session)
+                end
+            elseif valid(player) and sequenceName(player) == session.name then
+                if session.resume and player:IsPaused() then player:Play()
+                elseif not session.resume and player:IsPlaying() then player:Pause() end
+            end
+        end
+
+        local function prepared(session)
+            return stage(session) and CinematicRequest(session.key, "ready") == 1
+        end
+
+        function cinema.control(action, value, live)
+            local session = cinema.session
+            if session.key and not session.player then
+                if os.time() >= session.deadline then
+                    error("Rebirth could not finish staging " .. session.target .. ". Waiting for " ..
+                        (session.waiting or "the cinematic player") .. ".", 0)
+                end
+                assert(valid(session.controller) and session.controller:GetWorld() == session.world, "The game world changed.")
+                if not session.started then
+                    if session.probe or not prepared(session) then return {"loading"} end
+                    local active, reason = findCinematic({target="current"})
+                    assert(not active and reason ~= "multiple", "Another cinematic started while loading.")
+                    if session.offshore then offshoreScenery(session) end
+                    session.beacons = fieldBeacons(session)
+                    stageScenery(session)
+                    assert(CinematicRequest(session.key, "play") == 1, "Rebirth rejected cinematic playback.")
+                    session.started = true
+                    for _, saved in pairs(session.party or {}) do
+                        if saved.standIn and valid(saved.actor) and saved.hidden == false then
+                            saved.actor:SetActorHiddenInGame(true)
+                        end
+                    end
+                    setPreviewUi("hide", false, true)
+                end
+            end
+            if not session.player then
+                local player, scene = findCinematic(session)
+                if not player and session.key then return {"loading"} end
+                if not player then return {scene == "multiple" and "multiple" or "waiting"} end
+                local first, rate = timelineFrame(player:GetStartTime())
+                local last = timelineFrame(player:GetEndTime())
+                assert(first and last and last > first and rate.Numerator > 0 and rate.Denominator > 0,
+                    "Invalid cinematic timeline.")
+                session.first, session.last = first, last
+                session.fps = rate.Numerator / rate.Denominator
+                session.scene, session.name = scene, sequenceName(player)
+                session.player, session.resume = player, player:IsPlaying()
+                -- New maps are still registering while the scene is staged, so an
+                -- order set there does not hold.
+                if session.plan then cinema.orderBakedLights(session) end
+                if liveGameUi then liveGameUi.lastCamera = nil end
+                -- An on-demand battle sequence has no live encounter to resume.
+                -- Keep its final shot until the user releases the player.
+                if session.key and player.PlaybackSettings and player.PlaybackSettings.bPauseAtEnd == false then
+                    player.PlaybackSettings.bPauseAtEnd = true
+                    session.restoreEnd = true
+                    print(prefix .. "Holding the final frame of " .. session.target .. "\n")
+                end
+                if not session.key then
+                    if session.resume then player:Pause() end
+                    assert(player:IsPaused(), "The cutscene could not be paused.")
+                end
+                sequence, sequencePaused = player, player:IsPaused()
+                print(prefix .. string.format("Attached to %s frames %d..%d (%d/%d fps)\n",
+                    session.name, first, last, rate.Numerator, rate.Denominator))
+            end
+            local player = session.player
+            if session.key and liveGameUi then liveGameUi.expires = os.time() + 15 end
+            if not valid(player) or sequenceName(player) ~= session.name
+                or not (player:IsPlaying() or player:IsPaused()) then
+                error("The cutscene has ended.", 0)
+            end
+            local first, last, fps = session.first, session.last, session.fps
+            if action ~= "status" then
+                if action ~= "seek" then session.scrubOrigin = nil end
+                if session.seekRate and action ~= "seek" then
+                    jumpToFrame(player, session.pendingSeek.target)
+                    restoreShot(session, session.pendingSeek.target, true)
+                end
+                finishSeek(session)
+            end
+            if action == "play" then
+                if timelineFrame(player:GetCurrentTime()) >= last - 1 then
+                    cinema.music.hold(session, true)
+                    jumpToFrame(player, first)
+                end
+                player:Play()
+                if session.scrubbed then cinema.fade(session, timelineFrame(player:GetCurrentTime()), true) end
+                cinema.music.play(session)
+                if session.key and session.plan.props then
+                    session.nextProp = timelineFrame(player:GetCurrentTime()) + 1
+                end
+            elseif action == "seek" or action == "pause" then
+                if action == "seek" then
+                    session.scrubbed = true
+                    cinema.music.hold(session, true)
+                    local seconds = assert(tonumber(value), "Invalid cutscene position")
+                    local target = math.min(last - 1, first + math.max(0, math.floor(seconds * fps + 0.5)))
+                    local start = target
+                    -- Pausing in the jump callback freezes the previous skeletal
+                    -- pose even though the camera and root transforms have moved.
+                    -- Give streamed actors several ticks at the requested shot.
+                    -- A zero rate suppresses animation updates, so advance less
+                    -- than one frame while the pose and camera bindings settle.
+                    if session.key and valid(player.GetPlayRate) and valid(player.SetPlayRate) then
+                        session.seekRate = player:GetPlayRate()
+                        -- On the first large jump in a crowd, let the engine
+                        -- bind background motion at normal speed. Never replay
+                        -- a lead-in while dragging or stepping a few frames.
+                        local origin = session.scrubOrigin or timelineFrame(player:GetCurrentTime())
+                        session.scrubOrigin = live and origin or nil
+                        local lead = math.ceil(2 * fps)
+                        if session.crowd and not live and target >= first + lead
+                            and math.abs(target - origin) >= lead then
+                            start = target - lead
+                            player:SetPlayRate(1)
+                        else
+                            player:SetPlayRate(0.8 / fps)
+                        end
+                    end
+                    if player:IsPaused() then player:Play() end
+                    jumpToFrame(player, start)
+                    if not session.seekRate and player:IsPlaying() then player:Pause() end
+                    if timelineFrame(player:GetCurrentTime()) ~= start then
+                        finishSeek(session)
+                        error("Cutscene seek was rejected.")
+                    end
+                    cinema.fade(session, start)
+                    -- A jump across shots can spawn the camera after the first
+                    -- evaluation. Re-evaluate the same frame once bindings exist.
+                    if session.key then
+                        restoreShot(session, start, not live)
+                        local token = {target=target, deadline=os.time()+5}
+                        session.pendingSeek = token
+                        local function settle()
+                            if cinema.session ~= session or session.pendingSeek ~= token then return end
+                            if valid(player) and sequenceName(player) == session.name
+                                and (player:IsPaused() or session.seekRate and player:IsPlaying()) then
+                                if start < target and player:IsPlaying() then
+                                    if timelineFrame(player:GetCurrentTime()) >= target then
+                                        session.crowd = nil
+                                    elseif os.time() < token.deadline then
+                                        Delay(15, function() RunOnGameThread(settle) end)
+                                        return
+                                    end
+                                end
+                                if player:IsPaused() then player:Play() end
+                                jumpToFrame(player, target)
+                                if player:IsPlaying() then player:Pause() end
+                                restoreShot(session, target, true)
+                                cinema.fade(session, target)
+                                cinema.music.prepare(session, target)
+                            end
+                            finishSeek(session)
+                        end
+                        Delay(session.seekRate and 550 or 90, function() RunOnGameThread(settle) end)
+                    end
+                elseif player:IsPlaying() then
+                    player:Pause()
+                end
+            end
+            sequencePaused = session.seekRate ~= nil or player:IsPaused()
+            if live then return end
+            -- Also covers the held final frame and pauses made by the game.
+            if sequencePaused then cinema.music.hold(session) else cinema.music.play(session) end
+            local frame = session.pendingSeek and session.pendingSeek.target or timelineFrame(player:GetCurrentTime())
+            return {string.format("%.6f\t%.6f\t%s\t%s", (frame-first)/fps, (last-first)/fps,
+                sequencePaused and "paused" or "playing", session.scene or "")}
+        end
+
+        -- Developer smoke test. Run only from idle gameplay, using an explicit
+        -- list of catalog IDs. Stop on a world change or an incomplete release.
+        register("rfportrait_audit", function(args)
+            if args[1] == "props" then
+                local s = cinema.session
+                assert(s and s.key and valid(s.player) and sequenceName(s.player) == s.name, "No catalog scene")
+                local loader = FindObject("/Script/EndGame.Default__EndLevelLoader")
+                local frame = timelineFrame(s.player:GetCurrentTime())
+                for name in pairs(s.plan.props or {}) do
+                    local actor = loader:FindActorFromWorld(FName(name), 0)
+                    local detail = "absent"
+                    if valid(actor) and actor:GetWorld() == s.world and valid(actor.RootComponent) then
+                        local parent = actor:GetAttachParentActor()
+                        local at = actor:K2_GetActorLocation()
+                        detail = string.format("%s %s.%s at %.1f %.1f %.1f",
+                            actor.bHidden and "hidden" or "visible",
+                            valid(parent) and parent:GetFullName():match("[^%.]+$") or "-",
+                            actor.RootComponent:GetAttachSocketName():ToString(), at.X, at.Y, at.Z)
+                    end
+                    print(prefix .. "Prop audit " .. s.target .. " " .. frame .. " " .. name .. " " .. detail .. "\n")
+                end
+                return
+            end
+            if args[1] == "stop" then
+                if cinema.audit then cinema.audit.stop = true end
+                return
+            end
+            assert(not cinema.session and not cinema.audit and not cinema.releasing and not studioCamera,
+                "Pause the preview and release any active cinematic first.")
+            local controller = GetPlayerController()
+            assert(valid(controller) and valid(controller.Pawn), "Load a save first.")
+            local world = controller:GetWorld()
+            local mode = table.remove(args, 1)
+            assert(mode == "play" or mode == "probe", "Expected play or probe")
+            for _, id in ipairs(args) do stagingPlan(id) end
+            local run = {}
+            cinema.audit = run
+            local index, current, started, deadline, frame = 0
+            local function record(status, detail)
+                local file = assert(io.open(poseDirectory .. "/cutscene-audit.tsv", "a"))
+                file:write(os.time(), "\t", mode, "\t", args[index] or "-", "\t", status, "\t",
+                    tostring(detail or ""):gsub("[\r\n\t]", " "), "\n")
+                file:close()
+            end
+            local function tick()
+                if run.stop or cinema.audit ~= run or not valid(controller) or controller:GetWorld() ~= world
+                    or not valid(controller.Pawn) then error("Audit stopped") end
+                if current and cinema.session ~= current then error("Session changed") end
+                if not current then
+                    if cinema.releasing then
+                        assert(os.time() < deadline, "Release timed out")
+                        return
+                    end
+                    if index == #args then return true end
+                    index = index + 1
+                    started = os.time()
+                    record("start")
+                    studioActions.cutscene(args[index], "start", mode == "probe")
+                    current = cinema.session
+                    return
+                end
+                if mode == "probe" then
+                    assert(os.time() < current.deadline, "Staging timed out at " .. (current.waiting or "cinematic readiness"))
+                    if not prepared(current) then return end
+                else
+                    cinema.control("status")
+                    if not current.player then return end
+                    local now = timelineFrame(current.player:GetCurrentTime())
+                    if not frame then frame = now; return end
+                    if now <= frame then assert(os.time() - started < 60, "No frame advance"); return end
+                end
+                local missing = current.skipped
+                for _, key in ipairs(current.levels) do
+                    if CinematicRequest(key, "loaded") == 0 then table.insert(missing, key:ToString()) end
+                end
+                record(mode == "play" and "advanced" or "ready",
+                    string.format("%ds levels=%d cast=%d absent=%s", os.time()-started, #current.levels + #(current.instances or {}),
+                        #(current.cast or {}), table.concat(missing, ",")))
+                studioActions.end_studio()
+                deadline, current, frame = os.time()+25, nil, nil
+            end
+            Repeat(100, function()
+                local ok, done = pcall(tick)
+                if ok and not done then return false end
+                if not ok and current and current == cinema.session then pcall(studioActions.end_studio) end
+                cinema.audit = nil
+                record(ok and "finished" or "error", done)
+                return true
+            end)
+        end)
+
+        -- These open by seating every rider of a running chocobo race with
+        -- Clip_ChocoboRiderConstraint. Without the race, Rebirth crashes.
+        cinema.races = {EV_GOLDE_3090=true, EV_GOLDE_6050=true, EV_GOLDE_6090=true, EV_GOLDE_6100=true}
+
+        studioActions.cutscene = function(target, mode, probe)
+            assert(target == "current" or target:match("^EV_[%w]+_%d+$"), "Invalid cutscene ID")
+            assert(mode ~= "start" or probe or not cinema.races[target],
+                "This scene needs a running chocobo race and would crash Rebirth. Use Wait for It in the Game instead.")
+            studioActions.end_studio()
+            local session = {target = target, probe = probe == true, skipped = {}}
+            if mode == "start" then
+                assert(target ~= "current" and CinematicRequest, "Update the native bridge for on-demand playback.")
+                local controller = GetPlayerController()
+                assert(valid(controller) and valid(controller.Pawn), "Load a save in Rebirth before playing a cutscene.")
+                local active, reason = findCinematic({target="current"})
+                assert(not active and reason ~= "multiple", "A cinematic is already active.")
+                session.controller, session.world = controller, controller:GetWorld()
+                assert(valid(session.world), "The game world is unavailable.")
+                assert(not cinema.releasing, "The previous scene is still unloading. Try again in a moment.")
+                session.key, session.deadline = FName(target), os.time() + 60
+                session.levels, session.tables, session.tickets, session.requests = {}, {}, {}, {}
+                session.expected = {}
+                rememberParty(session)
+            end
+            cinema.session = session
+            local ok, result = pcall(cinema.control, "status")
+            if not ok then cinema.release(); error(result, 0) end
+            Repeat(16, function()
+                if cinema.session ~= session then return true end
+                if session.player then pollStudioScrub() end
+                if session.musicDue and valid(session.player) then cinema.music.play(session) end
+                -- Shots after a seek can also miss their wake event. Playback
+                -- which was never scrubbed needs no checks.
+                if session.key and session.scrubbed and valid(session.player) and session.player:IsPlaying() then
+                    wakeShot(session)
+                end
+                -- On resume, the game can hide a prop again when a handoff
+                -- runs without its earlier bind event. Recheck only at key
+                -- boundaries, once the native player has evaluated the frame.
+                if session.nextProp and not session.pendingSeek and valid(session.player)
+                    and session.player:IsPlaying() then
+                    local frame = timelineFrame(session.player:GetCurrentTime())
+                    if frame >= session.nextProp and sequenceName(session.player) == session.name then
+                        restoreShot(session, frame, false)
+                    end
+                end
+                return false
+            end)
+            return result
+        end
     end
 
     local studioOwner
@@ -4592,7 +6599,13 @@ if commandPath then
                     or action == "saved_pose" then
                     discardSavedPose()
                 end
-                if preparationFailure then
+                if cinema.session and action ~= "status" and action ~= "play" and action ~= "pause"
+                    and action ~= "seek" and action ~= "end_studio" and action ~= "catalog" then
+                    result = "Release the active cutscene first."
+                elseif cinema.releasing and (action == "cutscene" or action == "outfit") then
+                    -- The field, party, and camera are still being handed back.
+                    result = "The previous scene is still unloading. Try again in a moment."
+                elseif preparationFailure then
                     result = preparationFailure
                 else
                     ok, result = pcall(studioActions[action], args[3], args[4], args[5])
@@ -4603,7 +6616,7 @@ if commandPath then
             end
         end
         if ok then
-            if action == "load" or action == "scene" then scrubSession = id end
+            if action == "load" or action == "scene" or action == "cutscene" then scrubSession = id end
             if action == "outfit" or action == "saved_pose" or action == "editor_preview"
                 or action == "close" or action == "end_studio" then scrubSession = nil end
         end

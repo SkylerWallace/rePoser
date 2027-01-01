@@ -198,6 +198,7 @@ impl App {
                 Message::Layout(
                     crate::layout::LayoutMessage::Sort(_)
                         | crate::layout::LayoutMessage::SortPose(_)
+                        | crate::layout::LayoutMessage::ToggleColumn(..)
                 ) | Message::Action(
                     crate::workflow::Action::NavigateSaved(_)
                         | crate::workflow::Action::WorldPlacement(_)

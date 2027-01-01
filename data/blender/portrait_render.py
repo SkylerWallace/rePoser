@@ -316,7 +316,10 @@ def main():
     parser.add_argument('--resolution', type=int, default=1024)
     parser.add_argument('--samples', type=int, default=24)
     parser.add_argument('--save-blend', action='store_true', help='Save the posed scene before the silhouette pass')
+    parser.add_argument('--blend-only', action='store_true', help='Save the posed scene without rendering')
     args = parser.parse_args(sys.argv[sys.argv.index('--') + 1:])
+    if args.blend_only and args.silhouette:
+        parser.error('--silhouette requires a rendered portrait')
     if not args.model.is_file() or args.model.suffix.lower() != '.blend':
         parser.error('--model must point to an existing .blend')
     if args.scale <= 0 or args.resolution <= 0 or args.samples <= 0:
@@ -430,9 +433,10 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     stem = args.name or 'T_FITS_' + re.sub(r'[^A-Za-z0-9_-]+', '_', args.model.stem)
     portrait = output / (stem + '.png')
-    bpy.ops.render.render()
-    bpy.data.images['Render Result'].save_render(filepath=str(portrait), scene=scene)
-    if args.save_blend:
+    if not args.blend_only:
+        bpy.ops.render.render()
+        bpy.data.images['Render Result'].save_render(filepath=str(portrait), scene=scene)
+    if args.save_blend or args.blend_only:
         destination = portrait.with_suffix('.blend')
         if destination == args.model.resolve():
             parser.error('Choose a different output directory or --name to preserve the input .blend')
